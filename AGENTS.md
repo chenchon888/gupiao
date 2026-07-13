@@ -1,4 +1,7 @@
-# 项目上下文
+# 项目上下文 - StockAI 股票数据分析工具
+
+## 项目概述
+StockAI 是一个专业的股票数据分析工具网页应用，支持A股、港股、美股行情查询，提供K线图表、技术指标分析、基本面数据和自选股管理功能。
 
 ### 版本技术栈
 
@@ -7,29 +10,101 @@
 - **Language**: TypeScript 5
 - **UI 组件**: shadcn/ui (基于 Radix UI)
 - **Styling**: Tailwind CSS 4
+- **图表**: ECharts (echarts + echarts-for-react)
+- **图标**: lucide-react
 
 ## 目录结构
 
 ```
-├── public/                 # 静态资源
-├── scripts/                # 构建与启动脚本
-│   ├── build.sh            # 构建脚本
-│   ├── dev.sh              # 开发环境启动脚本
-│   ├── prepare.sh          # 预处理脚本
-│   └── start.sh            # 生产环境启动脚本
+├── public/                      # 静态资源
+├── scripts/                     # 构建与启动脚本
 ├── src/
-│   ├── app/                # 页面路由与布局
-│   ├── components/ui/      # Shadcn UI 组件库
-│   ├── hooks/              # 自定义 Hooks
-│   ├── lib/                # 工具库
-│   │   └── utils.ts        # 通用工具函数 (cn)
-│   └── server.ts           # 自定义服务端入口
-├── next.config.ts          # Next.js 配置
-├── package.json            # 项目依赖管理
-└── tsconfig.json           # TypeScript 配置
+│   ├── app/                     # 页面路由与布局
+│   │   ├── api/                 # API 路由
+│   │   │   ├── stock/           # 股票相关接口
+│   │   │   │   ├── search/      # 股票搜索
+│   │   │   │   ├── quote/       # 实时行情
+│   │   │   │   ├── kline/       # K线数据
+│   │   │   │   └── fundamentals/# 基本面数据
+│   │   │   └── market/          # 市场相关接口
+│   │   │       └── overview/    # 市场概览
+│   │   ├── globals.css          # 全局样式
+│   │   ├── layout.tsx           # 根布局
+│   │   └── page.tsx             # 首页（主应用）
+│   ├── components/              # 业务组件
+│   │   ├── ui/                  # Shadcn UI 组件库
+│   │   ├── stock-header.tsx     # 顶部导航+搜索
+│   │   ├── stock-quote-card.tsx # 行情卡片
+│   │   ├── kline-chart.tsx      # K线图表
+│   │   ├── technical-indicators.tsx # 技术指标
+│   │   ├── fundamentals-panel.tsx   # 基本面面板
+│   │   ├── market-overview-panel.tsx # 市场概览
+│   │   └── watchlist-sidebar.tsx    # 自选股侧边栏
+│   ├── hooks/                   # 自定义 Hooks
+│   │   ├── use-theme.tsx        # 主题切换
+│   │   └── use-watchlist.ts     # 自选股管理
+│   ├── lib/                     # 工具库
+│   │   ├── utils.ts             # 通用工具函数
+│   │   ├── stock-api.ts         # 股票数据 API 封装
+│   │   └── stock-indicators.ts  # 技术指标计算
+│   ├── types/                   # 类型定义
+│   │   └── stock.ts             # 股票相关类型
+│   └── server.ts                # 自定义服务端入口
+├── DESIGN.md                    # 设计规范
+├── next.config.ts               # Next.js 配置
+├── package.json                 # 项目依赖管理
+└── tsconfig.json                # TypeScript 配置
 ```
 
-- 项目文件（如 app 目录、pages 目录、components 等）默认初始化到 `src/` 目录下。
+- 项目文件默认初始化到 `src/` 目录下。
+
+## 核心功能模块
+
+### 1. 股票行情查询 (`stock-quote-card.tsx`)
+- 显示实时价格、涨跌幅、开高低收、成交量、成交额等
+- 红涨绿跌配色（A股传统）
+- 支持一键添加/移除自选股
+
+### 2. K线图表 (`kline-chart.tsx`)
+- 基于 ECharts 蜡烛图
+- 支持日K、周K、月K切换
+- MA5/MA10/MA20/MA60 均线叠加
+- 成交量柱状图
+- 支持缩放、十字光标、tooltip
+
+### 3. 技术分析 (`technical-indicators.tsx`)
+- MACD（DIF/DEA/MACD柱）
+- KDJ（K/D/J三线）
+- RSI（RSI6/RSI12/RSI24）
+- 布林带 BOLL（上轨/中轨/下轨+收盘价）
+
+### 4. 基本面数据 (`fundamentals-panel.tsx`)
+- 公司信息（名称、行业、上市日期、总股本等）
+- 估值指标（PE、PB、市值）
+- 财务数据表（营收、净利润、EPS、ROE、毛利率等）
+
+### 5. 自选股管理 (`use-watchlist.ts` + `watchlist-sidebar.tsx`)
+- localStorage 本地存储
+- 支持添加/删除
+- 实时行情展示
+- 热门推荐快速添加
+
+### 6. 市场概览 (`market-overview-panel.tsx`)
+- 主要指数（上证、深证、创业板、沪深300）
+- 涨跌家数分布
+- 涨停/跌停数量
+- 总成交额、市场热度
+
+## 数据来源说明
+当前使用模拟数据（基于种子的确定性随机生成），结构完全对齐真实股票API数据格式。
+后续接入真实数据源时，只需修改 `src/lib/stock-api.ts` 中的函数实现，
+保持返回类型不变即可无缝切换。
+
+## 主题系统
+- 默认深色主题（金融交易终端风格）
+- 支持深色/浅色切换
+- 主题偏好持久化到 localStorage
+- 通过 `useTheme` Hook 访问和切换
 
 ## 包管理规范
 
@@ -46,6 +121,8 @@
 
 - 默认按 TypeScript `strict` 心智写代码；优先复用当前作用域已声明的变量、函数、类型和导入，禁止引用未声明标识符或拼错变量名。
 - 禁止隐式 `any` 和 `as any`；函数参数、返回值、解构项、事件对象、`catch` 错误在使用前应有明确类型或先完成类型收窄，并清理未使用的变量和导入。
+- 数字显示使用 `tabular-nums` 字体变体，确保对齐
+- 涨色使用 `text-red-500`，跌色使用 `text-green-500`
 
 ### next.config 配置规范
 
@@ -53,13 +130,12 @@
 
 ### Hydration 问题防范
 
-1. 严禁在 JSX 渲染逻辑中直接使用 typeof window、Date.now()、Math.random() 等动态数据。**必须使用 'use client' 并配合 useEffect + useState 确保动态内容仅在客户端挂载后渲染**；同时严禁非法 HTML 嵌套（如 <p> 嵌套 <div>）。
-2. **禁止使用 head 标签**，优先使用 metadata，详见文档：https://nextjs.org/docs/app/api-reference/functions/generate-metadata
-   1. 三方 CSS、字体等资源可在 `globals.css` 中顶部通过 `@import` 引入或使用 next/font
-   2. preload, preconnect, dns-prefetch 通过 ReactDOM 的 preload、preconnect、dns-prefetch 方法引入
-   3. json-ld 可阅读 https://nextjs.org/docs/app/guides/json-ld
+1. 严禁在 JSX 渲染逻辑中直接使用 typeof window、Date.now()、Math.random() 等动态数据。**必须使用 'use client' 并配合 useEffect + useState 确保动态内容仅在客户端挂载后渲染**；同时严禁非法 HTML 嵌套（如 `<p>` 嵌套 `<div>`）。
+2. **禁止使用 head 标签**，优先使用 metadata
 
-## UI 设计与组件规范 (UI & Styling Standards)
+## UI 设计与组件规范
 
 - 模板默认预装核心组件库 `shadcn/ui`，位于`src/components/ui/`目录下
-- Next.js 项目**必须默认**采用 shadcn/ui 组件、风格和规范，**除非用户指定用其他的组件和规范。**
+- Next.js 项目**必须默认**采用 shadcn/ui 组件、风格和规范
+- 设计风格遵循 DESIGN.md：专业、克制、数据驱动、交易终端氛围
+- 动效克制，以功能性为主，避免装饰性动画
