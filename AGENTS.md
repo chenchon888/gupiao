@@ -28,25 +28,34 @@ StockAI 是一个专业的股票数据分析工具网页应用，支持A股、�
 │   │   │   │   └── fundamentals/# 基本面数据
 │   │   │   └── market/          # 市场相关接口
 │   │   │       └── overview/    # 市场概览
+│   │   ├── monitor/             # 波段监控页面
+│   │   │   └── page.tsx         # 监控面板
 │   │   ├── globals.css          # 全局样式
 │   │   ├── layout.tsx           # 根布局
 │   │   └── page.tsx             # 首页（主应用）
 │   ├── components/              # 业务组件
 │   │   ├── ui/                  # Shadcn UI 组件库
+│   │   ├── side-nav.tsx         # 左侧导航栏
+│   │   ├── app-layout.tsx       # 应用布局（含侧边栏）
 │   │   ├── stock-header.tsx     # 顶部导航+搜索
 │   │   ├── stock-quote-card.tsx # 行情卡片
 │   │   ├── kline-chart.tsx      # K线图表
 │   │   ├── technical-indicators.tsx # 技术指标
 │   │   ├── fundamentals-panel.tsx   # 基本面面板
 │   │   ├── market-overview-panel.tsx # 市场概览
-│   │   └── watchlist-sidebar.tsx    # 自选股侧边栏
+│   │   ├── watchlist-sidebar.tsx    # 自选股侧边栏
+│   │   ├── stock-pool-list.tsx     # 股票池列表（波段监控）
+│   │   ├── alert-panel.tsx         # 预警面板（波段监控）
+│   │   └── intraday-chart.tsx      # 分时图（波段监控）
 │   ├── hooks/                   # 自定义 Hooks
 │   │   ├── use-theme.tsx        # 主题切换
-│   │   └── use-watchlist.ts     # 自选股管理
+│   │   ├── use-watchlist.ts     # 自选股管理
+│   │   └── use-monitor.ts       # 波段监控 Hook
 │   ├── lib/                     # 工具库
 │   │   ├── utils.ts             # 通用工具函数
 │   │   ├── stock-api.ts         # 股票数据 API 封装
-│   │   └── stock-indicators.ts  # 技术指标计算
+│   │   ├── stock-indicators.ts  # 技术指标计算
+│   │   └── monitor-api.ts       # 波段监控数据生成
 │   ├── types/                   # 类型定义
 │   │   └── stock.ts             # 股票相关类型
 │   └── server.ts                # 自定义服务端入口
@@ -94,6 +103,40 @@ StockAI 是一个专业的股票数据分析工具网页应用，支持A股、�
 - 涨跌家数分布
 - 涨停/跌停数量
 - 总成交额、市场热度
+
+### 7. 波段监控系统
+
+#### 7.1 标的筛选 - 动态股票池 (`stock-pool-list.tsx` + `monitor-api.ts`)
+- 每日自动刷新选股池，提供手动刷新按钮
+- 筛选规则：
+  - 流动性：近5个交易日日均成交额 ≥ 3亿元
+  - 波动属性：近5日平均日内振幅 ≥ 5%
+  - 风险过滤：剔除ST/*ST、退市预警、连续一字涨跌停
+  - 池内数量：20-30只人气股
+- 股票池列表展示：代码、名称、现价、涨跌幅、5日成交额均值、5日振幅均值、题材标签
+- 支持点击个股查看详情（分时图+股票信息卡）
+
+#### 7.2 实时监控 + 波段预警 (`use-monitor.ts` + `alert-panel.tsx`)
+- 监控股票池内所有个股的分时行情（2秒/次模拟更新）
+- 当日振幅 < 4% 的个股不触发买卖判断
+- 波段区间：基于近5日波动自动计算「低吸区间」和「高抛区间」
+- 四种预警类型：
+  - 黄色：低吸关注（进入低吸区间）
+  - 红色：超跌关注（跌破低吸区间下沿）
+  - 绿色：高抛关注（进入高抛区间）
+  - 紫色：超涨关注（突破高抛区间上沿）
+- 预警面板：实时滚动展示，带时间戳、预警类型、当前价、目标区间
+- 浏览器 Notification API 弹窗提醒
+- Web Audio API 声音提醒
+- 同股同类预警 1 分钟冷却防刷屏
+- 顶部状态栏：监控股票数、今日预警数、市场状态、涨跌数
+
+#### 7.3 分时图 (`intraday-chart.tsx`)
+- ECharts 分时走势图 + 均价线 + 成交量柱
+- 低吸/高抛区间背景色标注
+- 昨收价虚线参考
+- 当前价高亮点 + 右侧价格标签
+- 十字光标跟随 + 详细 tooltip
 
 ## 数据来源说明
 当前使用模拟数据（基于种子的确定性随机生成），结构完全对齐真实股票API数据格式。

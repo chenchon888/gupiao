@@ -143,3 +143,73 @@ export interface WatchlistItem {
   fullCode: string;
   addedAt: number;
 }
+
+// ==================== 波段监控相关类型 ====================
+
+// 题材标签
+export interface ThemeTag {
+  id: string;
+  name: string;
+}
+
+// 股票池项
+export interface StockPoolItem {
+  code: string;
+  name: string;
+  market: string;
+  fullCode: string;
+  price: number;
+  change: number;
+  changePercent: number;
+  preClose: number; // 昨收价
+  avgAmount5d: number; // 5日平均成交额
+  avgAmplitude5d: number; // 5日平均振幅
+  high5d: number; // 5日最高价
+  low5d: number; // 5日最低价
+  high52w: number; // 52周最高
+  low52w: number; // 52周最低
+  themes: ThemeTag[]; // 题材标签
+  todayHigh: number;
+  todayLow: number;
+  todayOpen: number;
+  todayAmount: number;
+  turnoverRate: number;
+  updateTime: string;
+  // 波段区间
+  lowBuyLower: number; // 低吸区间下沿
+  lowBuyUpper: number; // 低吸区间上沿
+  highSellLower: number; // 高抛区间下沿
+  highSellUpper: number; // 高抛区间上沿
+  // 元组形式的便捷访问
+  lowBuyZone: [number, number]; // [下沿, 上沿]
+  highSellZone: [number, number]; // [下沿, 上沿]
+}
+
+// 预警类型
+export type AlertType = 'low_buy' | 'oversold' | 'high_sell' | 'overbought';
+
+// 预警项
+export interface AlertItem {
+  id: string;
+  code: string;
+  name: string;
+  fullCode: string;
+  type: AlertType;
+  typeLabel: string;
+  price: number;
+  changePercent: number;
+  targetRange: string; // 目标区间描述
+  timestamp: number;
+  timestampStr: string;
+}
+
+// 分时数据点
+export interface MinuteDataPoint {
+  time: string; // HH:mm
+  price: number;
+  volume: number;
+  avgPrice: number; // 均价
+}
+
+// 市场状态
+export type MarketStatus = 'pre_open' | 'trading' | 'mid_break' | 'closed';

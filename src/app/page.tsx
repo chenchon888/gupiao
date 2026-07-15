@@ -8,7 +8,7 @@ import { TechnicalIndicators } from '@/components/technical-indicators';
 import { FundamentalsPanel } from '@/components/fundamentals-panel';
 import { MarketOverviewPanel } from '@/components/market-overview-panel';
 import { WatchlistSidebar } from '@/components/watchlist-sidebar';
-import { ThemeProvider } from '@/hooks/use-theme';
+import AppLayout from '@/components/app-layout';
 import type { SearchResult, StockQuote, KLineData, KLinePeriod, Fundamentals } from '@/types/stock';
 import { getStockQuote, getKLine, getFundamentals, HOT_STOCKS } from '@/lib/stock-api';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -79,10 +79,10 @@ function StockApp() {
   };
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
+    <div className="min-h-screen">
       <StockHeader onSelectStock={handleSelectStock} currentStock={currentStock} />
 
-      <main className="container mx-auto px-4 py-6">
+      <div className="container mx-auto px-4 py-6">
         <div className="flex flex-col lg:flex-row gap-6">
           {/* 左侧：自选股侧边栏 */}
           <aside className="w-full lg:w-72 shrink-0 order-2 lg:order-1">
@@ -94,9 +94,6 @@ function StockApp() {
 
           {/* 中间：主内容区 */}
           <div className="flex-1 space-y-6 order-1 lg:order-2">
-            {/* 市场概览（在没有选中股票时显示） */}
-            {!currentStock && <MarketOverviewPanel />}
-
             {/* 行情卡片 */}
             {quote && currentStock && (
               <StockQuoteCard quote={quote} fullCode={currentStock.fullCode} />
@@ -136,15 +133,15 @@ function StockApp() {
             <MarketOverviewPanel />
           </aside>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
 
 export default function Page() {
   return (
-    <ThemeProvider>
+    <AppLayout>
       <StockApp />
-    </ThemeProvider>
+    </AppLayout>
   );
 }
