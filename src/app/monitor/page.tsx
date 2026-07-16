@@ -7,10 +7,14 @@ import { Button } from '@/components/ui/button';
 import { StockPoolList } from '@/components/stock-pool-list';
 import { AlertPanel } from '@/components/alert-panel';
 import { IntradayChart } from '@/components/intraday-chart';
+import { StockHeader } from '@/components/stock-header';
 import { useMonitor } from '@/hooks/use-monitor';
 import { cn } from '@/lib/utils';
+import type { SearchResult } from '@/types/stock';
+import { useRouter } from 'next/navigation';
 
 export default function MonitorPage() {
+  const router = useRouter();
   const {
     stockPool,
     selectedStock,
@@ -34,8 +38,15 @@ export default function MonitorPage() {
     toggleSound,
   } = useMonitor();
 
+  const handleSelectStock = (stock: SearchResult) => {
+    // 点击搜索结果跳转到行情分析页
+    router.push(`/?code=${stock.fullCode}`);
+  };
+
   return (
-    <div className="h-full flex flex-col gap-3 p-3 overflow-hidden">
+    <div className="min-h-screen flex flex-col bg-background text-foreground">
+      <StockHeader onSelectStock={handleSelectStock} />
+      <div className="flex-1 flex flex-col gap-3 p-3 overflow-hidden">
       {/* 顶部状态栏 */}
       <Card className="shrink-0">
         <CardContent className="p-3">
@@ -277,6 +288,7 @@ export default function MonitorPage() {
           </Card>
         </div>
       </div>
+    </div>
     </div>
   );
 }

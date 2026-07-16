@@ -1,13 +1,15 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Search, TrendingUp, X } from 'lucide-react';
+import { Search, TrendingUp, X, Activity, LineChart } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useTheme } from '@/hooks/use-theme';
 import { Moon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { usePathname, useRouter } from 'next/navigation';
 import type { SearchResult } from '@/types/stock';
 import { searchStock } from '@/lib/stock-api';
+import { cn } from '@/lib/utils';
 
 interface StockHeaderProps {
   onSelectStock: (stock: SearchResult) => void;
@@ -16,11 +18,20 @@ interface StockHeaderProps {
 
 export function StockHeader({ onSelectStock, currentStock }: StockHeaderProps) {
   const { theme, toggleTheme } = useTheme();
+  const pathname = usePathname();
+  const router = useRouter();
   const [keyword, setKeyword] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
   const [loading, setLoading] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  const activeTab = pathname.startsWith('/monitor') ? 'monitor' : 'quote';
+
+  const tabs = [
+    { key: 'quote', label: '行情分析', path: '/', icon: <LineChart className="w-4 h-4" /> },
+    { key: 'monitor', label: '波段监控', path: '/monitor', icon: <Activity className="w-4 h-4" /> },
+  ];
 
   useEffect(() => {
     const timer = setTimeout(async () => {
@@ -66,12 +77,33 @@ export function StockHeader({ onSelectStock, currentStock }: StockHeaderProps) {
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
       <div className="container mx-auto px-4 h-16 flex items-center justify-between gap-4">
-        {/* Logo */}
-        <div className="flex items-center gap-2 shrink-0">
-          <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center">
-            <TrendingUp className="w-5 h-5 text-white" />
+        {/* Logo + 模块切换 */}
+        <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center">
+              <TrendingUp className="w-5 h-5 text-white" />
+            </div>
+            <span className="font-bold text-lg hidden sm:block">StockAI</span>
           </div>
-          <span className="font-bold text-lg hidden sm:block">StockAI</span>
+
+          {/* 模块切换 Tab */}
+          <div className="hidden md:flex items-center gap-1 bg-muted/50 p-1 rounded-lg">
+            {tabs.map(tab => (
+              <button
+                key={tab.key}
+                onClick={() => router.push(tab.path)}
+                className={cn(
+                  'flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors',
+                  activeTab === tab.key
+                    ? 'bg-background text-foreground shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+              >
+                {tab.icon}
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* 搜索框 */}
