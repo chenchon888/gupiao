@@ -213,3 +213,164 @@ export interface MinuteDataPoint {
 
 // 市场状态
 export type MarketStatus = 'pre_open' | 'trading' | 'mid_break' | 'closed';
+
+// ===== 量化分析相关类型 =====
+
+// 因子类型
+export type FactorType =
+  | 'pe'          // 市盈率（价值因子）
+  | 'pb'          // 市净率（价值因子）
+  | 'roe'         // 净资产收益率（质量因子）
+  | 'revenueGrowth' // 营收增长率（成长因子）
+  | 'profitGrowth'  // 净利润增长率（成长因子）
+  | 'grossMargin'   // 毛利率（质量因子）
+  | 'turnoverRate'  // 换手率（情绪因子）
+  | 'amplitude'     // 振幅（波动因子）
+  | 'amountAvg5'    // 5日成交额均值（流动性因子）
+  | 'rsi6'          // RSI6（动量因子）
+  | 'macdDif'       // MACD DIF（动量因子）
+  | 'ma5_ma20'      // MA5/MA20（趋势因子）
+  | 'bollPosition'; // 布林带位置（位置因子）
+
+// 因子定义
+export interface FactorDef {
+  key: FactorType;
+  name: string;
+  category: 'value' | 'quality' | 'growth' | 'momentum' | 'volatility' | 'liquidity' | 'sentiment';
+  categoryName: string;
+  direction: 'positive' | 'negative'; // 正向因子=越高越好，负向因子=越低越好
+  weight: number; // 默认权重
+  description: string;
+}
+
+// 单只股票的因子值
+export interface StockFactorData {
+  code: string;
+  name: string;
+  market: string;
+  price: number;
+  changePercent: number;
+  factors: Record<FactorType, number>;
+  factorScores: Record<FactorType, number>; // 每个因子的标准化得分 0-100
+  totalScore: number; // 综合得分 0-100
+  rank: number; // 排名
+}
+
+// 多因子选股结果
+export interface FactorScreenResult {
+  stocks: StockFactorData[];
+  totalCount: number;
+  factors: FactorDef[];
+  updateTime: string;
+}
+
+// ===== 策略回测相关类型 =====
+
+// 策略类型
+export type StrategyType =
+  | 'ma_cross'       // 双均线金叉死叉
+  | 'macd_cross'     // MACD金叉死叉
+  | 'boll_break'     // 布林带突破
+  | 'rsi_reverse'    // RSI 超买超卖反转
+  | 'turtle'         // 海龟交易法则
+  | 'grid';          // 网格交易
+
+// 策略定义
+export interface StrategyDef {
+  key: StrategyType;
+  name: string;
+  category: 'trend' | 'reversal' | 'arbitrage';
+  categoryName: string;
+  description: string;
+  params: StrategyParam[];
+}
+
+// 策略参数
+export interface StrategyParam {
+  key: string;
+  name: string;
+  type: 'number' | 'select';
+  defaultValue: number | string;
+  options?: { label: string; value: number | string }[];
+  min?: number;
+  max?: number;
+  step?: number;
+  description: string;
+}
+
+// 回测参数
+export interface BacktestParams {
+  strategy: StrategyType;
+  code: string;
+  name: string;
+  startDate: string;
+  endDate: string;
+  initialCapital: number; // 初始资金
+  positionRatio: number;  // 单次持仓比例 0-1
+  params: Record<string, number | string>;
+}
+
+// 交易记录
+export interface TradeRecord {
+  date: string;
+  type: 'buy' | 'sell';
+  price: number;
+  shares: number;
+  amount: number;
+  reason: string; // 买入/卖出原因
+}
+
+// 每日持仓
+export interface DailyPosition {
+  date: string;
+  price: number;
+  shares: number;
+  marketValue: number;  // 持仓市值
+  cash: number;         // 现金
+  totalAsset: number;   // 总资产
+  profit: number;       // 当日盈亏
+  profitPercent: number; // 当日盈亏比例
+  totalProfit: number;  // 累计盈亏
+  totalProfitPercent: number; // 累计收益率
+}
+
+// 回测结果
+export interface BacktestResult {
+  code: string;
+  name: string;
+  strategy: StrategyType;
+  strategyName: string;
+  startDate: string;
+  endDate: string;
+  initialCapital: number;
+  finalAsset: number;
+  totalReturn: number;       // 总收益率 %
+  annualReturn: number;      // 年化收益率 %
+  maxDrawdown: number;       // 最大回撤 %
+  sharpeRatio: number;       // 夏普比率
+  winRate: number;           // 胜率 %
+  profitFactor: number;      // 盈亏比
+  totalTrades: number;       // 总交易次数
+  winTrades: number;         // 盈利次数
+  lossTrades: number;        // 亏损次数
+  avgWinPercent: number;     // 平均单次盈利 %
+  avgLossPercent: number;    // 平均单次亏损 %
+  maxWinPercent: number;     // 最大单次盈利 %
+  maxLossPercent: number;    // 最大单次亏损 %
+  holdDays: number;          // 平均持仓天数
+  equityCurve: { date: string; value: number; benchmark: number }[]; // 净值曲线 + 基准
+  drawdownCurve: { date: string; value: number }[]; // 回撤曲线
+  trades: TradeRecord[];     // 交易记录
+  positions: DailyPosition[]; // 每日持仓
+}
+
+// 策略回测列表项
+export interface StrategyItem {
+  def: StrategyDef;
+  performance: {
+    annualReturn: number;
+    maxDrawdown: number;
+    sharpeRatio: number;
+    winRate: number;
+  } | null;
+}
