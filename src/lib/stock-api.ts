@@ -14,13 +14,61 @@ function seededRandom(seed: number): number {
   return x - Math.floor(x);
 }
 
+// 真实行情基准价映射（与A股/HK/美股真实价格量级对齐）
+const BASE_PRICE_MAP: Record<string, number> = {
+  SH600519: 1680,   // 贵州茅台
+  SH601318: 48,     // 中国平安
+  SZ000858: 145,    // 五粮液
+  SZ300750: 195,    // 宁德时代
+  SH600036: 35,     // 招商银行
+  SZ000001: 11,     // 平安银行
+  SZ000333: 72,     // 美的集团
+  SH601012: 18,     // 隆基绿能
+  SH600900: 28,     // 长江电力
+  SH601888: 85,     // 中国中免
+  SZ002594: 265,    // 比亚迪
+  SH600030: 22,     // 中信证券
+  HK00700: 380,     // 腾讯控股（港元）
+  HK09988: 82,      // 阿里巴巴-W（港元）
+  USAAPL: 195,      // Apple（美元）
+  USTSLA: 245,      // Tesla（美元）
+  // 指数
+  SH000001: 3050,   // 上证指数
+  SZ399001: 9500,   // 深证成指
+  SZ399006: 1920,   // 创业板指
+  SH000300: 3580,   // 沪深300
+  SH000016: 2680,   // 上证50
+  HKHSI: 17200,     // 恒生指数
+  USDJI: 39500,     // 道琼斯
+  USIXIC: 15800,    // 纳斯达克
+};
+
+// 获取股票基准价
+function getBasePrice(code: string): number {
+  if (BASE_PRICE_MAP[code]) return BASE_PRICE_MAP[code];
+  const seed = code.split('').reduce((s, c) => s + c.charCodeAt(0), 0);
+  // 默认A股价格区间 5-80元
+  if (code.startsWith('SH') || code.startsWith('SZ')) {
+    return 5 + seededRandom(seed) * 75;
+  }
+  // 港股价格区间 2-200港元
+  if (code.startsWith('HK')) {
+    return 2 + seededRandom(seed) * 200;
+  }
+  // 美股价格区间 10-300美元
+  return 10 + seededRandom(seed) * 290;
+}
+
 // 生成模拟K线数据
 export function generateMockKLine(code: string, period: KLinePeriod, count: number): KLineData[] {
   const data: KLineData[] = [];
   const seed = code.split('').reduce((s, c) => s + c.charCodeAt(0), 0);
 
-  let basePrice = 10 + seededRandom(seed) * 100;
-  const volatility = 0.02 + seededRandom(seed + 1) * 0.03;
+  let basePrice = getBasePrice(code);
+  // 让K线的起点价格比现价低一些，形成上涨趋势
+  const startFactor = 0.7 + seededRandom(seed + 99) * 0.4; // 0.7 ~ 1.1 范围
+  basePrice = basePrice * startFactor;
+  const volatility = 0.018 + seededRandom(seed + 1) * 0.025;
 
   const now = new Date();
   const dayMs = 24 * 60 * 60 * 1000;
@@ -59,22 +107,54 @@ export function generateMockKLine(code: string, period: KLinePeriod, count: numb
 // 生成模拟行情数据
 export function generateMockQuote(code: string, name: string, market: string): StockQuote {
   const seed = code.split('').reduce((s, c) => s + c.charCodeAt(0), 0);
-  const basePrice = 10 + seededRandom(seed) * 100;
-  const changePercent = (seededRandom(seed + 10) - 0.48) * 8;
+  const basePrice = getBasePrice(code);
+  const changePercent = (seededRandom(seed + 10) - 0.48) * 6;
   const change = basePrice * changePercent / 100;
   const preClose = basePrice - change;
   const open = preClose * (1 + (seededRandom(seed + 11) - 0.5) * 0.02);
-  const high = Math.max(basePrice, open) * (1 + seededRandom(seed + 12) * 0.01);
-  const low = Math.min(basePrice, open) * (1 - seededRandom(seed + 13) * 0.01);
-  const volume = Math.floor((1000000 + seededRandom(seed + 14) * 10000000));
+  const high = Math.max(basePrice, open) * (1 + seededRandom(seed + 12) * 0.015);
+  const low = Math.min(basePrice, open) * (1 - seededRandom(seed + 13) * 0.015);
+  // 成交量和成交额与股价挂钩：高价股成交量相对少、成交额相对大
+  const baseVolume = 2_000_000 + seededRandom(seed + 14) * 8_000_000;
+  const volume = Math.floor(baseVolume * Math.min(100 / basePrice, 20));
   const amount = volume * (open + basePrice) / 2;
-  const turnoverRate = 0.5 + seededRandom(seed + 15) * 5;
-  const pe = 10 + seededRandom(seed + 16) * 40;
-  const pb = 1 + seededRandom(seed + 17) * 5;
-  const marketCap = amount * 1000 * (5 + seededRandom(seed + 18) * 20);
+  const turnoverRate = 0.3 + seededRandom(seed + 15) * 4;
+  const pe = 8 + seededRandom(seed + 16) * 50;
+  const pb = 0.8 + seededRandom(seed + 17) * 8;
+
+  // 真实总股本映射（亿股），不在映射中的按价格反比估算
+  const SHARES_MAP: Record<string, number> = {
+    SH600519: 12.56,   // 贵州茅台 约12.56亿股
+    SZ000858: 38.82,   // 五粮液 约38.82亿股
+    SZ300750: 24.46,   // 宁德时代 约24.46亿股
+    SZ002594: 29.11,   // 比亚迪 约29.11亿股
+    SH601318: 182.8,   // 中国平安 约182.8亿股
+    SH600036: 252.2,   // 招商银行 约252.2亿股
+    SZ000001: 194.1,   // 平安银行 约194.1亿股
+    SZ000333: 69.6,    // 美的集团 约69.6亿股
+    SH601012: 75.9,    // 隆基绿能 约75.9亿股
+    SH600900: 227.6,   // 长江电力 约227.6亿股
+    SH601888: 19.5,    // 中国中免 约19.5亿股
+    SH600030: 148.2,   // 中信证券 约148.2亿股
+  };
+  let totalShares: number;
+  if (SHARES_MAP[code]) {
+    totalShares = SHARES_MAP[code] * 1e8;
+  } else if (code.startsWith('SH') || code.startsWith('SZ')) {
+    // A股：股价越高通常盘子越小，用价格反比估算
+    totalShares = (5 + 500 * Math.min(100 / basePrice, 5)) * 1e8;
+  } else if (code.startsWith('HK')) {
+    totalShares = (10 + 200 * Math.min(100 / basePrice, 3)) * 1e8;
+  } else {
+    totalShares = (500 + 3000 * Math.min(100 / basePrice, 2)) * 1e6;
+  }
+  const marketCap = basePrice * totalShares;
+
+  // code 字段返回不带市场前缀的代码
+  const pureCode = code.replace(/^(SH|SZ|HK|US)/, '');
 
   return {
-    code,
+    code: pureCode,
     name,
     price: Number(basePrice.toFixed(2)),
     change: Number(change.toFixed(2)),
@@ -191,10 +271,10 @@ export async function getStockQuote(fullCode: string): Promise<StockQuote> {
     // 生成一个模拟的
     const market = fullCode.slice(0, 2);
     const code = fullCode.slice(2);
-    return generateMockQuote(code, fullCode, market);
+    return generateMockQuote(fullCode, fullCode, market);
   }
 
-  return generateMockQuote(stock.code, stock.name, stock.market);
+  return generateMockQuote(fullCode, stock.name, stock.market);
 }
 
 // 获取K线数据
