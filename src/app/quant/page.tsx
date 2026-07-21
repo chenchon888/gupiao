@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useMemo, useEffect } from 'react';
+import Link from 'next/link';
 import ReactECharts from 'echarts-for-react';
 import {
   RefreshCw, TrendingUp, TrendingDown, BarChart3, Settings,
@@ -312,15 +313,9 @@ export default function QuantPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <StockHeader
-        onSelectStock={() => {}}
-        currentStock={null}
-      />
+    <div className="h-full flex flex-col gap-3 p-3 overflow-hidden">
 
-      <div className="flex-1 flex flex-col gap-3 p-3 overflow-hidden">
-
-        {/* 顶部量化概览指标 */}
+      {/* 顶部量化概览指标 */}
         {backtestResult && (
           <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-8 gap-2">
             <StatCard label="总收益率" value={`${backtestResult.totalReturn > 0 ? '+' : ''}${backtestResult.totalReturn}%`} valueClass={backtestResult.totalReturn >= 0 ? 'text-red-500' : 'text-green-500'} />
@@ -638,7 +633,6 @@ export default function QuantPage() {
                 )}
               </CardContent>
             </Card>
-          </div>
         </div>
       </div>
     </div>

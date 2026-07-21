@@ -374,3 +374,71 @@ export interface StrategyItem {
     winRate: number;
   } | null;
 }
+
+// === 模拟盘交易系统 ===
+
+// 持仓项
+export interface PositionItem {
+  code: string;
+  name: string;
+  shares: number;
+  avgCost: number;
+  currentPrice: number;
+  marketValue: number;
+  profit: number;
+  profitPercent: number;
+  availableShares: number;
+}
+
+// 委托单
+export interface Order {
+  id: string;
+  code: string;
+  name: string;
+  type: 'buy' | 'sell';
+  price: number;
+  shares: number;
+  filledShares: number;
+  status: 'pending' | 'partial' | 'filled' | 'cancelled';
+  orderTime: string;
+  filledTime?: string;
+  amount: number;
+}
+
+// 成交记录
+export interface FillRecord {
+  id: string;
+  orderId: string;
+  code: string;
+  name: string;
+  type: 'buy' | 'sell';
+  price: number;
+  shares: number;
+  amount: number;
+  fee: number;
+  time: string;
+}
+
+// 账户信息
+export interface SimAccount {
+  totalAsset: number;
+  availableCash: number;
+  frozenCash: number;
+  marketValue: number;
+  totalProfit: number;
+  totalProfitPercent: number;
+  todayProfit: number;
+  todayProfitPercent: number;
+  initialCapital: number;
+}
+
+// 模拟盘状态
+export interface SimTradingState {
+  account: SimAccount;
+  positions: PositionItem[];
+  orders: Order[];
+  fills: FillRecord[];
+  equityCurve: { date: string; value: number }[];
+  isRunning: boolean;
+  lastUpdateTime: string;
+}
