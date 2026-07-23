@@ -62,7 +62,18 @@ export function WatchlistSidebar({ onSelectStock, currentStock }: WatchlistSideb
         <CardTitle className="text-base font-semibold flex items-center gap-2">
           <Star className="w-4 h-4 text-yellow-500" /> 自选股
         </CardTitle>
-        <span className="text-xs text-muted-foreground">{watchlist.length} 只</span>
+        <div className="flex items-center gap-2">
+          {watchlist.length > 0 && (
+            <button
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1"
+              title="排序"
+            >
+              <TrendingUp className="w-3 h-3" />
+              涨跌
+            </button>
+          )}
+          <span className="text-xs text-muted-foreground">{watchlist.length} 只</span>
+        </div>
       </CardHeader>
       <CardContent className="pt-0 flex-1 overflow-hidden flex flex-col">
         {watchlist.length === 0 ? (

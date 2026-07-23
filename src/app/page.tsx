@@ -19,9 +19,7 @@ function StockApp() {
   const [klineData, setKlineData] = useState<KLineData[]>([]);
   const [klinePeriod, setKlinePeriod] = useState<KLinePeriod>('day');
   const [fundamentals, setFundamentals] = useState<Fundamentals | null>(null);
-  const [loadingQuote, setLoadingQuote] = useState(false);
-  const [loadingKline, setLoadingKline] = useState(false);
-  const [loadingFundamentals, setLoadingFundamentals] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   // 默认选中第一个股票
   useEffect(() => {
@@ -38,31 +36,20 @@ function StockApp() {
     let cancelled = false;
 
     async function fetchData() {
-      // 加载行情
-      setLoadingQuote(true);
-      try {
-        const q = await getStockQuote(fullCode);
-        if (!cancelled) setQuote(q);
-      } finally {
-        if (!cancelled) setLoadingQuote(false);
-      }
+      if (!cancelled) setLoading(true);
+      
+      // 并行加载所有数据，提升性能
+      const [q, k, f] = await Promise.all([
+        getStockQuote(fullCode),
+        getKLine(fullCode, klinePeriod),
+        getFundamentals(fullCode),
+      ]);
 
-      // 加载K线
-      setLoadingKline(true);
-      try {
-        const k = await getKLine(fullCode, klinePeriod);
-        if (!cancelled) setKlineData(k);
-      } finally {
-        if (!cancelled) setLoadingKline(false);
-      }
-
-      // 加载基本面
-      setLoadingFundamentals(true);
-      try {
-        const f = await getFundamentals(fullCode);
-        if (!cancelled) setFundamentals(f);
-      } finally {
-        if (!cancelled) setLoadingFundamentals(false);
+      if (!cancelled) {
+        setQuote(q);
+        setKlineData(k);
+        setFundamentals(f);
+        setLoading(false);
       }
     }
 
@@ -105,7 +92,7 @@ function StockApp() {
                 data={klineData}
                 period={klinePeriod}
                 onPeriodChange={handlePeriodChange}
-                loading={loadingKline}
+                loading={false}
               />
             )}
 
@@ -117,11 +104,11 @@ function StockApp() {
                   <TabsTrigger value="fundamentals" className="text-sm">基本面</TabsTrigger>
                 </TabsList>
                 <TabsContent value="technical" className="mt-0">
-                  <TechnicalIndicators data={klineData} loading={loadingKline} />
+                  <TechnicalIndicators data={klineData} loading={loading} />
                 </TabsContent>
                 <TabsContent value="fundamentals" className="mt-0">
                   {fundamentals && (
-                    <FundamentalsPanel data={fundamentals} loading={loadingFundamentals} />
+                    <FundamentalsPanel data={fundamentals} loading={loading} />
                   )}
                 </TabsContent>
               </Tabs>

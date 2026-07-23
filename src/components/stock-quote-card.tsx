@@ -1,5 +1,6 @@
 'use client';
 
+import { useState, useEffect } from 'react';
 import { Star, TrendingUp, TrendingDown, Activity, BarChart3 } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -17,6 +18,19 @@ export function StockQuoteCard({ quote, fullCode }: StockQuoteCardProps) {
   const { addToWatchlist, removeFromWatchlist, isInWatchlist } = useWatchlist();
   const isUp = quote.change >= 0;
   const inWatchlist = isInWatchlist(fullCode);
+  
+  // 价格闪烁动效
+  const [priceFlash, setPriceFlash] = useState<'up' | 'down' | null>(null);
+  const [prevPrice, setPrevPrice] = useState(quote.price);
+  
+  useEffect(() => {
+    if (quote.price !== prevPrice) {
+      setPriceFlash(quote.price > prevPrice ? 'up' : 'down');
+      setPrevPrice(quote.price);
+      const timer = setTimeout(() => setPriceFlash(null), 500);
+      return () => clearTimeout(timer);
+    }
+  }, [quote.price, prevPrice]);
 
   const handleToggleWatch = () => {
     if (inWatchlist) {
@@ -37,6 +51,9 @@ export function StockQuoteCard({ quote, fullCode }: StockQuoteCardProps) {
     HK: '港股',
     US: '美股',
   };
+
+  const priceColor = isUp ? 'text-red-500' : 'text-green-500';
+  const flashClass = priceFlash === 'up' ? 'animate-pulse bg-red-500/10' : priceFlash === 'down' ? 'animate-pulse bg-green-500/10' : '';
 
   return (
     <Card className="overflow-hidden">
@@ -64,11 +81,11 @@ export function StockQuoteCard({ quote, fullCode }: StockQuoteCardProps) {
         </div>
 
         {/* 价格 */}
-        <div className="flex items-end gap-4 mb-6">
-          <div className={`text-4xl font-bold tabular-nums ${isUp ? 'text-red-500' : 'text-green-500'}`}>
+        <div className={`flex items-end gap-4 mb-6 p-3 rounded-lg transition-colors ${flashClass}`}>
+          <div className={`text-4xl font-bold tabular-nums ${priceColor} transition-all`}>
             {quote.price.toFixed(2)}
           </div>
-          <div className={`flex items-center gap-1 ${isUp ? 'text-red-500' : 'text-green-500'}`}>
+          <div className={`flex items-center gap-1 ${priceColor}`}>
             {isUp ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
             <span className="text-sm font-medium">
               {isUp ? '+' : ''}{quote.change.toFixed(2)} ({isUp ? '+' : ''}{quote.changePercent.toFixed(2)}%)
