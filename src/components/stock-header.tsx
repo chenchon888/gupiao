@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { Search, TrendingUp, X, Activity, LineChart, BarChart3 } from 'lucide-react';
+import { Search, TrendingUp, X, Activity, LineChart, BarChart3, Bell } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { useTheme } from '@/hooks/use-theme';
 import { Moon, Sun } from 'lucide-react';
@@ -26,12 +26,13 @@ export function StockHeader({ onSelectStock, currentStock }: StockHeaderProps) {
   const [loading, setLoading] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  const activeTab = pathname.startsWith('/quant') ? 'quant' : pathname.startsWith('/monitor') ? 'monitor' : 'quote';
+  const activeTab = pathname.startsWith('/quant') ? 'quant' : pathname.startsWith('/monitor') ? 'monitor' : pathname.startsWith('/notify') ? 'notify' : 'quote';
 
   const tabs = [
     { key: 'quote', label: '行情分析', path: '/', icon: <LineChart className="w-4 h-4" /> },
     { key: 'monitor', label: '波段监控', path: '/monitor', icon: <Activity className="w-4 h-4" /> },
     { key: 'quant', label: '量化分析', path: '/quant', icon: <BarChart3 className="w-4 h-4" /> },
+    { key: 'notify', label: '通知设置', path: '/notify', icon: <Bell className="w-4 h-4" /> },
   ];
 
   useEffect(() => {
