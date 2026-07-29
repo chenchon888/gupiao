@@ -213,44 +213,65 @@ function formatTime(raw: string): string {
 }
 
 /**
- * 搜索股票（用代码列表匹配，不依赖真实搜索接口）
+ * 搜索股票（接入腾讯财经真实搜索接口）
+ * 支持搜索所有A股、港股、美股
  */
-const SEARCH_INDEX = [
-  { code: '600519', name: '贵州茅台', market: 'SH' },
-  { code: '601318', name: '中国平安', market: 'SH' },
-  { code: '600036', name: '招商银行', market: 'SH' },
-  { code: '601012', name: '隆基绿能', market: 'SH' },
-  { code: '600900', name: '长江电力', market: 'SH' },
-  { code: '601888', name: '中国中免', market: 'SH' },
-  { code: '600030', name: '中信证券', market: 'SH' },
-  { code: '600276', name: '恒瑞医药', market: 'SH' },
-  { code: '600887', name: '伊利股份', market: 'SH' },
-  { code: '600436', name: '片仔癀', market: 'SH' },
-  { code: '000858', name: '五粮液', market: 'SZ' },
-  { code: '300750', name: '宁德时代', market: 'SZ' },
-  { code: '000001', name: '平安银行', market: 'SZ' },
-  { code: '000333', name: '美的集团', market: 'SZ' },
-  { code: '002594', name: '比亚迪', market: 'SZ' },
-  { code: '000651', name: '格力电器', market: 'SZ' },
-  { code: '300059', name: '东方财富', market: 'SZ' },
-  { code: '002475', name: '立讯精密', market: 'SZ' },
-  { code: '000002', name: '万科A', market: 'SZ' },
-  { code: '300760', name: '迈瑞医疗', market: 'SZ' },
-  { code: '000001', name: '上证指数', market: 'SH' },
-  { code: '399001', name: '深证成指', market: 'SZ' },
-  { code: '399006', name: '创业板指', market: 'SZ' },
-  { code: '000300', name: '沪深300', market: 'SH' },
-];
-
 export async function searchRealStock(keyword: string) {
-  const kw = keyword.trim().toLowerCase();
-  if (!kw) return SEARCH_INDEX.slice(0, 20).map((s) => ({ ...s, fullCode: s.market + s.code }));
+  const kw = keyword.trim();
+  if (!kw) return [];
 
-  const results = SEARCH_INDEX.filter(
-    (s) => s.code.toLowerCase().includes(kw) || s.name.toLowerCase().includes(kw),
-  ).slice(0, 20);
+  try {
+    // 腾讯财经搜索接口
+    const url = `https://smartbox.gtimg.cn/s3/?v=2&q=${encodeURIComponent(kw)}&t=all`;
+    const response = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Referer': 'https://www.gtimg.cn',
+      },
+    });
 
-  return results.map((s) => ({ ...s, fullCode: s.market + s.code }));
+    if (!response.ok) return [];
+
+    const buffer = await response.arrayBuffer();
+    const decoder = new TextDecoder('gbk');
+    const text = decoder.decode(buffer);
+
+    // 解析返回数据：v_hint="代码~名称~代码~拼音~市场~..."
+    const match = text.match(/v_hint="([^"]*)"/);
+    if (!match || !match[1]) return [];
+
+    const items = match[1].split('^').filter(Boolean);
+    const results: Array<{ code: string; name: string; market: string; fullCode: string }> = [];
+
+    for (const item of items.slice(0, 20)) {
+      const parts = item.split('~');
+      if (parts.length < 5) continue;
+
+      const marketCode = parts[0]; // sh、sz、hk、us
+      const code = parts[1];
+      const name = parts[2];
+
+      // 转换市场前缀
+      let market = '';
+      if (marketCode === 'sh') market = 'SH';
+      else if (marketCode === 'sz') market = 'SZ';
+      else if (marketCode === 'hk') market = 'HK';
+      else if (marketCode === 'us') market = 'US';
+      else continue;
+
+      results.push({
+        code,
+        name,
+        market,
+        fullCode: market + code,
+      });
+    }
+
+    return results;
+  } catch (error) {
+    console.error('[RealStockAPI] 搜索失败:', error);
+    return [];
+  }
 }
 
 /**
