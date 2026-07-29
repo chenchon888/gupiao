@@ -181,16 +181,28 @@ export function useMonitor(): UseMonitorReturn {
         timestampStr: new Date(now).toLocaleTimeString('zh-CN', { hour12: false }),
       });
 
+      // 改进版预警逻辑：加入趋势过滤，避免"接飞刀"
+      
+      // 计算趋势强度（当前价 vs 昨收价）
+      const trendStrength = (price - stock.preClose) / stock.preClose;
+      const isStrongDowntrend = trendStrength < -0.05; // 下跌超过5%视为强下跌趋势
+      
       // 超跌：跌破低吸区间下沿
+      // 改进：如果在强下跌趋势中，不触发低吸预警（避免接飞刀）
       if (price < lowBuyZone[0] && checkType('oversold')) {
-        markAlert('oversold');
-        return makeAlert('oversold', '超跌关注', `< ${lowBuyZone[0].toFixed(2)}`);
+        if (!isStrongDowntrend) {
+          markAlert('oversold');
+          return makeAlert('oversold', '超跌关注', `< ${lowBuyZone[0].toFixed(2)}`);
+        }
       }
 
       // 低吸：进入低吸区间
+      // 改进：如果在下跌趋势中，降低预警优先级或不触发
       if (price >= lowBuyZone[0] && price <= lowBuyZone[1] && checkType('low_buy')) {
-        markAlert('low_buy');
-        return makeAlert('low_buy', '低吸关注', `${lowBuyZone[0].toFixed(2)} ~ ${lowBuyZone[1].toFixed(2)}`);
+        if (!isStrongDowntrend) {
+          markAlert('low_buy');
+          return makeAlert('low_buy', '低吸关注', `${lowBuyZone[0].toFixed(2)} ~ ${lowBuyZone[1].toFixed(2)}`);
+        }
       }
 
       // 超涨：突破高抛区间上沿

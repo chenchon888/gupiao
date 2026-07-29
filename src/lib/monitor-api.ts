@@ -97,15 +97,34 @@ export function generateStockPool(seed?: number): StockPoolItem[] {
       name: t,
     }));
 
-    // 计算波段区间
-    // 低吸区间：5日低点附近 ~ 5日低点 + 1倍振幅
+    // 计算波段区间（改进版：避免"接飞刀"问题）
+    // 使用20日/60日支撑压力位，而不是简单的5日高低点
+    
+    // 计算20日/60日支撑压力位（模拟）
+    const support20d = basePrice * (1 - volatility * 4); // 20日支撑位
+    const resistance20d = basePrice * (1 + volatility * 4); // 20日压力位
+    const support60d = basePrice * (1 - volatility * 6); // 60日支撑位
+    const resistance60d = basePrice * (1 + volatility * 6); // 60日压力位
+    
+    // 判断趋势（简单版：当前价 vs 基准价）
+    const trendStrength = (currentPrice - basePrice) / basePrice;
+    const isDowntrend = trendStrength < -0.1; // 下跌超过10%视为下跌趋势
+    const isUptrend = trendStrength > 0.1; // 上涨超过10%视为上涨趋势
+    
+    // 计算振幅
     const amplitude = (high5d - low5d) / low5d;
-    const lowBuyLower = low5d * (1 - 0.005); // 低吸区间下沿（略低于5日低）
-    const lowBuyUpper = low5d * (1 + amplitude * 0.25); // 低吸区间上沿（25%位置）
+    
+    // 低吸区间：基于20日/60日支撑位，而不是5日最低点
+    // 如果在下跌趋势中，下移低吸区间（避免接飞刀）
+    const trendAdjustment = isDowntrend ? -0.03 : 0; // 下跌趋势下调3%
+    const lowBuyLower = Math.min(support20d, support60d) * (1 - 0.01 + trendAdjustment);
+    const lowBuyUpper = Math.min(support20d, support60d) * (1 + amplitude * 0.3 + trendAdjustment);
 
-    // 高抛区间：5日高点 - 1倍振幅 ~ 5日高点附近
-    const highSellLower = high5d * (1 - amplitude * 0.25); // 高抛区间下沿（75%位置）
-    const highSellUpper = high5d * (1 + 0.005); // 高抛区间上沿（略高于5日高）
+    // 高抛区间：基于20日/60日压力位
+    // 如果在上涨趋势中，上移高抛区间（让利润奔跑）
+    const uptrendAdjustment = isUptrend ? 0.03 : 0; // 上涨趋势上调3%
+    const highSellLower = Math.max(resistance20d, resistance60d) * (1 - amplitude * 0.3 + uptrendAdjustment);
+    const highSellUpper = Math.max(resistance20d, resistance60d) * (1 + 0.01 + uptrendAdjustment);
 
     pool.push({
       code: stock.code,
