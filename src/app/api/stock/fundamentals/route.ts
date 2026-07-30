@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getRealQuote } from '@/lib/real-stock-api';
 import { getFundamentals } from '@/lib/stock-api';
 
 export async function GET(request: Request) {
@@ -14,12 +15,35 @@ export async function GET(request: Request) {
   }
 
   try {
+    // 1. 先获取真实行情数据（含 PE/PB/市值等）
+    const realQuote = await getRealQuote(code);
+
+    // 2. 获取基础模拟数据（含行业、财务数据等，使用正确的名称）
     const fundamentals = await getFundamentals(code, name);
+
+    // 3. 用真实数据覆盖关键指标
+    if (realQuote) {
+      fundamentals.companyName = name || realQuote.name || fundamentals.companyName;
+      fundamentals.pe = realQuote.pe || fundamentals.pe;
+      fundamentals.pb = realQuote.pb || fundamentals.pb;
+      fundamentals.marketCap = realQuote.marketCap || fundamentals.marketCap;
+    } else {
+      // 即使没有真实行情，也确保名称正确
+      if (name) fundamentals.companyName = name;
+    }
+
     return NextResponse.json({ success: true, data: fundamentals });
   } catch (error) {
-    return NextResponse.json(
-      { success: false, error: error instanceof Error ? error.message : '获取基本面失败' },
-      { status: 500 }
-    );
+    // 出错时兜底，确保名称正确
+    try {
+      const fundamentals = await getFundamentals(code, name);
+      if (name) fundamentals.companyName = name;
+      return NextResponse.json({ success: true, data: fundamentals });
+    } catch {
+      return NextResponse.json(
+        { success: false, error: error instanceof Error ? error.message : '获取基本面失败' },
+        { status: 500 }
+      );
+    }
   }
 }

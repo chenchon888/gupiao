@@ -161,7 +161,7 @@ function StockApp() {
                 </TabsContent>
                 <TabsContent value="fundamentals" className="mt-0">
                   {fundamentals && (
-                    <FundamentalsPanel data={fundamentals} loading={loading} />
+                    <FundamentalsPanel data={fundamentals} loading={loading} stockName={currentStock.name} />
                   )}
                 </TabsContent>
               </Tabs>
