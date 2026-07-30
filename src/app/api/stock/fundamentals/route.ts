@@ -4,6 +4,7 @@ import { getFundamentals } from '@/lib/stock-api';
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code') || '';
+  const name = searchParams.get('name') || undefined;
 
   if (!code) {
     return NextResponse.json(
@@ -13,7 +14,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const fundamentals = await getFundamentals(code);
+    const fundamentals = await getFundamentals(code, name);
     return NextResponse.json({ success: true, data: fundamentals });
   } catch (error) {
     return NextResponse.json(

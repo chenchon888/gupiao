@@ -288,9 +288,9 @@ export async function getKLine(fullCode: string, period: KLinePeriod): Promise<K
 }
 
 // 获取基本面数据
-export async function getFundamentals(fullCode: string): Promise<Fundamentals> {
+export async function getFundamentals(fullCode: string, stockName?: string): Promise<Fundamentals> {
   const stock = HOT_STOCKS.find(s => s.fullCode === fullCode);
-  const name = stock?.name || fullCode;
+  const name = stock?.name || stockName || fullCode;
   return generateMockFundamentals(fullCode, name);
 }
 
