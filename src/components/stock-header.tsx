@@ -8,7 +8,7 @@ import { Moon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePathname, useRouter } from 'next/navigation';
 import type { SearchResult } from '@/types/stock';
-import { searchStock } from '@/lib/stock-api';
+import { searchRealStock } from '@/lib/real-stock-api';
 import { cn } from '@/lib/utils';
 
 interface StockHeaderProps {
@@ -43,7 +43,7 @@ export function StockHeader({ onSelectStock, currentStock }: StockHeaderProps) {
       }
       setLoading(true);
       try {
-        const data = await searchStock(keyword);
+        const data = await searchRealStock(keyword);
         setResults(data);
       } finally {
         setLoading(false);
