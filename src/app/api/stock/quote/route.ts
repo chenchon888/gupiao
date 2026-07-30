@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getStockQuote } from '@/lib/stock-api';
+import { getRealQuote } from '@/lib/real-stock-api';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -13,7 +13,13 @@ export async function GET(request: Request) {
   }
 
   try {
-    const quote = await getStockQuote(code);
+    const quote = await getRealQuote(code);
+    if (!quote) {
+      return NextResponse.json(
+        { success: false, error: '未找到该股票行情数据' },
+        { status: 404 }
+      );
+    }
     return NextResponse.json({ success: true, data: quote });
   } catch (error) {
     return NextResponse.json(

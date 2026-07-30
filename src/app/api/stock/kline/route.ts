@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getKLine } from '@/lib/stock-api';
-import type { KLinePeriod } from '@/types/stock';
+import { getRealKLine } from '@/lib/real-stock-api';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code') || '';
-  const period = (searchParams.get('period') || 'day') as KLinePeriod;
+  const period = (searchParams.get('period') || 'day') as 'day' | 'week' | 'month';
 
   if (!code) {
     return NextResponse.json(
@@ -15,7 +14,7 @@ export async function GET(request: Request) {
   }
 
   try {
-    const kline = await getKLine(code, period);
+    const kline = await getRealKLine(code, period);
     return NextResponse.json({ success: true, data: kline });
   } catch (error) {
     return NextResponse.json(

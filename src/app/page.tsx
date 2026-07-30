@@ -10,8 +10,15 @@ import { MarketOverviewPanel } from '@/components/market-overview-panel';
 import { WatchlistSidebar } from '@/components/watchlist-sidebar';
 import AppLayout from '@/components/app-layout';
 import type { SearchResult, StockQuote, KLineData, KLinePeriod, Fundamentals } from '@/types/stock';
-import { getStockQuote, getKLine, getFundamentals, HOT_STOCKS } from '@/lib/stock-api';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+
+// 默认初始股票
+const DEFAULT_STOCK: SearchResult = {
+  code: '600519',
+  name: '贵州茅台',
+  market: 'SH',
+  fullCode: 'SH600519',
+};
 
 function StockApp() {
   const [currentStock, setCurrentStock] = useState<SearchResult | null>(null);
@@ -21,14 +28,14 @@ function StockApp() {
   const [fundamentals, setFundamentals] = useState<Fundamentals | null>(null);
   const [loading, setLoading] = useState(false);
 
-  // 默认选中第一个股票
+  // 默认选中贵州茅台
   useEffect(() => {
-    if (!currentStock && HOT_STOCKS.length > 0) {
-      setCurrentStock(HOT_STOCKS[0]);
+    if (!currentStock) {
+      setCurrentStock(DEFAULT_STOCK);
     }
   }, [currentStock]);
 
-  // 加载股票数据
+  // 加载股票数据 - 通过 API 路由获取真实数据
   useEffect(() => {
     if (!currentStock) return;
     const fullCode = currentStock.fullCode;
@@ -37,20 +44,64 @@ function StockApp() {
 
     async function fetchData() {
       if (!cancelled) setLoading(true);
-      
-      // 并行加载所有数据，提升性能
-      const [q, k, f] = await Promise.all([
-        getStockQuote(fullCode),
-        getKLine(fullCode, klinePeriod),
-        getFundamentals(fullCode),
+      const stock = currentStock!; // 此时 currentStock 已非 null（前面已 return）
+
+      // 并行加载行情和K线
+      const [quoteRes, klineRes] = await Promise.all([
+        fetch(`/api/stock/quote?code=${encodeURIComponent(fullCode)}`),
+        fetch(`/api/stock/kline?code=${encodeURIComponent(fullCode)}&period=${klinePeriod}`),
       ]);
 
-      if (!cancelled) {
-        setQuote(q);
-        setKlineData(k);
-        setFundamentals(f);
-        setLoading(false);
+      if (cancelled) return;
+
+      // 解析行情
+      const quoteJson = await quoteRes.json();
+      if (quoteJson.success && quoteJson.data) {
+        const rq = quoteJson.data;
+        const name = stock.name || rq.name || fullCode;
+        setQuote({
+          code: rq.code || stock.code,
+          name: name,
+          price: rq.price,
+          change: rq.change,
+          changePercent: rq.changePercent,
+          open: rq.open,
+          high: rq.high,
+          low: rq.low,
+          preClose: rq.preClose,
+          volume: rq.volume,
+          amount: rq.amount,
+          turnoverRate: rq.turnoverRate,
+          pe: rq.pe,
+          pb: rq.pb,
+          marketCap: rq.marketCap,
+          updateTime: rq.updateTime,
+          market: stock.market || rq.market,
+        });
+      } else {
+        setQuote(null);
       }
+
+      // 解析K线
+      const klineJson = await klineRes.json();
+      if (klineJson.success && klineJson.data) {
+        setKlineData(klineJson.data);
+      } else {
+        setKlineData([]);
+      }
+
+      // 基本面（模拟数据兜底）
+      try {
+        const fundRes = await fetch(`/api/stock/fundamentals?code=${encodeURIComponent(fullCode)}`);
+        const fundJson = await fundRes.json();
+        if (fundJson.success && fundJson.data) {
+          setFundamentals(fundJson.data);
+        }
+      } catch {
+        // 基本面数据不可用时不阻塞
+      }
+
+      if (!cancelled) setLoading(false);
     }
 
     fetchData();
@@ -92,7 +143,7 @@ function StockApp() {
                 data={klineData}
                 period={klinePeriod}
                 onPeriodChange={handlePeriodChange}
-                loading={false}
+                loading={loading}
               />
             )}
 
