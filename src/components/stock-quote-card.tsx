@@ -12,9 +12,10 @@ import { Button } from '@/components/ui/button';
 interface StockQuoteCardProps {
   quote: StockQuote;
   fullCode: string;
+  stockName?: string; // 优先使用搜索得到的股票名称
 }
 
-export function StockQuoteCard({ quote, fullCode }: StockQuoteCardProps) {
+export function StockQuoteCard({ quote, fullCode, stockName }: StockQuoteCardProps) {
   const { addToWatchlist, removeFromWatchlist, isInWatchlist } = useWatchlist();
   const isUp = quote.change >= 0;
   const inWatchlist = isInWatchlist(fullCode);
@@ -62,7 +63,7 @@ export function StockQuoteCard({ quote, fullCode }: StockQuoteCardProps) {
         <div className="flex items-start justify-between mb-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <h2 className="text-xl font-bold">{quote.name}</h2>
+              <h2 className="text-xl font-bold">{stockName || quote.name}</h2>
               <Badge variant="outline" className="text-xs">
                 {marketLabels[quote.market] || quote.market}
               </Badge>

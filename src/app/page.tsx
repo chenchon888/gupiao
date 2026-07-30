@@ -58,7 +58,9 @@ function StockApp() {
       const quoteJson = await quoteRes.json();
       if (quoteJson.success && quoteJson.data) {
         const rq = quoteJson.data;
+        // 优先使用搜索得到的名称（如"京东方A"），腾讯API返回的名称可能含全角字符
         const name = stock.name || rq.name || fullCode;
+        console.log('[StockApp] 设置行情:', { stockName: stock.name, apiName: rq.name, finalName: name });
         setQuote({
           code: rq.code || stock.code,
           name: name,
@@ -134,7 +136,7 @@ function StockApp() {
           <div className="flex-1 space-y-6 order-1 lg:order-2">
             {/* 行情卡片 */}
             {quote && currentStock && (
-              <StockQuoteCard quote={quote} fullCode={currentStock.fullCode} />
+              <StockQuoteCard quote={quote} fullCode={currentStock.fullCode} stockName={currentStock.name} />
             )}
 
             {/* K线图 */}
