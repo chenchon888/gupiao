@@ -8,7 +8,7 @@ import { Moon, Sun } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { usePathname, useRouter } from 'next/navigation';
 import type { SearchResult } from '@/types/stock';
-import { searchRealStock } from '@/lib/real-stock-api';
+// 搜索通过 API 路由代理，避免前端直接调用腾讯接口的 CORS 限制
 import { cn } from '@/lib/utils';
 
 interface StockHeaderProps {
@@ -43,8 +43,15 @@ export function StockHeader({ onSelectStock, currentStock }: StockHeaderProps) {
       }
       setLoading(true);
       try {
-        const data = await searchRealStock(keyword);
-        setResults(data);
+        const res = await fetch(`/api/stock/search?q=${encodeURIComponent(keyword)}`);
+        const json = await res.json();
+        if (json.success && json.data) {
+          setResults(json.data);
+        } else {
+          setResults([]);
+        }
+      } catch {
+        setResults([]);
       } finally {
         setLoading(false);
       }
