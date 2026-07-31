@@ -9,10 +9,9 @@ import { formatNumber } from '@/lib/stock-indicators';
 interface FundamentalsPanelProps {
   data: Fundamentals;
   loading?: boolean;
-  stockName?: string; // 优先使用搜索得到的股票名称
 }
 
-export function FundamentalsPanel({ data, loading, stockName }: FundamentalsPanelProps) {
+export function FundamentalsPanel({ data, loading }: FundamentalsPanelProps) {
   if (loading) {
     return (
       <Card className="overflow-hidden">
@@ -42,7 +41,7 @@ export function FundamentalsPanel({ data, loading, stockName }: FundamentalsPane
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
               <div className="text-muted-foreground text-xs mb-1">公司名称</div>
-              <div className="font-medium">{stockName || data.companyName}</div>
+              <div className="font-medium">{data.companyName}</div>
             </div>
             <div>
               <div className="text-muted-foreground text-xs mb-1">所属行业</div>
