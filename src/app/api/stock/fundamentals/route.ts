@@ -5,7 +5,7 @@ import { getFundamentals } from '@/lib/stock-api';
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code') || '';
-  const name = searchParams.get('name') || undefined;
+  const name = searchParams.get('name') || '';
 
   if (!code) {
     return NextResponse.json(
@@ -15,26 +15,28 @@ export async function GET(request: Request) {
   }
 
   try {
-    // 1. 先获取真实行情数据（含 PE/PB/市值等）
+    // 1. 先获取真实行情数据（含名称、PE/PB/市值等）
     const realQuote = await getRealQuote(code);
 
-    // 2. 获取基础模拟数据（含行业、财务数据等，使用正确的名称）
-    const fundamentals = await getFundamentals(code, name);
+    // 2. 优先使用真实行情中的名称，其次用URL参数，最后用代码
+    const stockName = realQuote?.name || name || '';
 
-    // 3. 用真实数据覆盖关键指标
+    // 3. 获取基础模拟数据（行业、财务数据等，使用正确的名称）
+    const fundamentals = await getFundamentals(code, stockName);
+
+    // 4. 用真实数据覆盖关键指标
     if (realQuote) {
-      fundamentals.companyName = name || realQuote.name || fundamentals.companyName;
+      fundamentals.companyName = stockName;
       fundamentals.pe = realQuote.pe || fundamentals.pe;
       fundamentals.pb = realQuote.pb || fundamentals.pb;
       fundamentals.marketCap = realQuote.marketCap || fundamentals.marketCap;
     } else {
-      // 即使没有真实行情，也确保名称正确
       if (name) fundamentals.companyName = name;
     }
 
     return NextResponse.json({ success: true, data: fundamentals });
   } catch (error) {
-    // 出错时兜底，确保名称正确
+    // 出错时兜底
     try {
       const fundamentals = await getFundamentals(code, name);
       if (name) fundamentals.companyName = name;

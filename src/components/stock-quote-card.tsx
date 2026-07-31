@@ -9,6 +9,15 @@ import { formatNumber, formatVolume, formatAmount } from '@/lib/stock-indicators
 import { useWatchlist } from '@/hooks/use-watchlist';
 import { Button } from '@/components/ui/button';
 
+// 解码可能的Unicode转义
+function decodeName(str: string): string {
+  try {
+    return JSON.parse('"' + str.replace(/"/g, '\\"') + '"');
+  } catch {
+    return str;
+  }
+}
+
 interface StockQuoteCardProps {
   quote: StockQuote;
   fullCode: string;
@@ -63,7 +72,7 @@ export function StockQuoteCard({ quote, fullCode, stockName }: StockQuoteCardPro
         <div className="flex items-start justify-between mb-4">
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <h2 className="text-xl font-bold">{stockName || quote.name}</h2>
+              <h2 className="text-xl font-bold">{decodeName(stockName || quote.name)}</h2>
               <Badge variant="outline" className="text-xs">
                 {marketLabels[quote.market] || quote.market}
               </Badge>

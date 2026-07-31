@@ -6,6 +6,15 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import type { Fundamentals } from '@/types/stock';
 import { formatNumber } from '@/lib/stock-indicators';
 
+// 解码可能的Unicode转义（如 \u4eac\u4e1c\u65b9A → 京东方A）
+function decodeName(str: string): string {
+  try {
+    return JSON.parse('"' + str.replace(/"/g, '\\"') + '"');
+  } catch {
+    return str;
+  }
+}
+
 interface FundamentalsPanelProps {
   data: Fundamentals;
   loading?: boolean;
@@ -41,7 +50,7 @@ export function FundamentalsPanel({ data, loading }: FundamentalsPanelProps) {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
               <div className="text-muted-foreground text-xs mb-1">公司名称</div>
-              <div className="font-medium">{data.companyName}</div>
+              <div className="font-medium">{decodeName(data.companyName)}</div>
             </div>
             <div>
               <div className="text-muted-foreground text-xs mb-1">所属行业</div>
