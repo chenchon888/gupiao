@@ -6,8 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { useWatchlist } from '@/hooks/use-watchlist';
-import { getStockQuote, HOT_STOCKS } from '@/lib/stock-api';
-import type { StockQuote, SearchResult } from '@/types/stock';
+import { HOT_STOCKS } from '@/lib/stock-api';
+import type { SearchResult } from '@/types/stock';
 
 interface WatchlistSidebarProps {
   onSelectStock: (stock: SearchResult) => void;
@@ -15,7 +15,11 @@ interface WatchlistSidebarProps {
 }
 
 interface QuoteMap {
-  [key: string]: StockQuote;
+  [key: string]: {
+    price: number;
+    changePercent: number;
+    change: number;
+  };
 }
 
 export function WatchlistSidebar({ onSelectStock, currentStock }: WatchlistSidebarProps) {
@@ -34,13 +38,20 @@ export function WatchlistSidebar({ onSelectStock, currentStock }: WatchlistSideb
     async function fetchQuotes() {
       setLoading(true);
       try {
-        const results = await Promise.all(
-          watchlist.map(item => getStockQuote(item.fullCode).then(q => ({ fullCode: item.fullCode, quote: q })))
-        );
+        const codes = watchlist.map(item => item.fullCode).join(',');
+        const res = await fetch(`/api/stock/quotes?codes=${encodeURIComponent(codes)}`);
+        const json = await res.json();
         if (cancelled) return;
-        const map: QuoteMap = {};
-        results.forEach(r => { map[r.fullCode] = r.quote; });
-        setQuotes(map);
+        if (json.success) {
+          const map: QuoteMap = {};
+          Object.values(json.data).forEach((q: any) => {
+            const fullCode = q.fullCode || q.code;
+            const market = q.market || '';
+            const full = (market === 'SH' || market === 'SZ' ? market : '') + q.code;
+            map[fullCode || full] = { price: q.price, changePercent: q.changePercent, change: q.change };
+          });
+          setQuotes(map);
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
