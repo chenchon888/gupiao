@@ -7,7 +7,7 @@ import type { Fundamentals } from '@/types/stock';
 import { formatNumber } from '@/lib/stock-indicators';
 
 // 解码可能的Unicode转义（如 \u4eac\u4e1c\u65b9A → 京东方A）
-function decodeName(str: string): string {
+export function decodeName(str: string): string {
   try {
     return JSON.parse('"' + str.replace(/"/g, '\\"') + '"');
   } catch {

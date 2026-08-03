@@ -188,6 +188,29 @@ export interface StockPoolItem {
 // 预警类型
 export type AlertType = 'low_buy' | 'oversold' | 'high_sell' | 'overbought';
 
+// ====== 市场事件日历 ======
+
+// 事件关联的板块/个股
+export interface EventStock {
+  sector: string;       // 板块名称，如"铜矿开采"
+  stocks: string[];     // 相关个股，如["紫金矿业", "江西铜业"]
+}
+
+// 单个事件
+export interface MarketEvent {
+  id: string;
+  date: string;         // 日期，如"8月1日"
+  title: string;        // 事件标题
+  related: EventStock[]; // 关联板块及个股
+  tags?: string[];      // 标签，如["重要", "政策"]
+}
+
+// 按日期分组的事件
+export interface DayEvents {
+  date: string;         // 如"8月1日"
+  events: MarketEvent[];
+}
+
 // 预警项
 export interface AlertItem {
   id: string;

@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { TrendingUp, LineChart, Activity, Menu, X, BarChart3, Bell } from 'lucide-react';
+import { TrendingUp, LineChart, Activity, Menu, X, BarChart3, Bell, Calendar } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -19,6 +19,7 @@ const navItems: NavItem[] = [
   { label: '波段监控', path: '/monitor', icon: <Activity className="w-5 h-5" /> },
   { label: '量化分析', path: '/quant', icon: <BarChart3 className="w-5 h-5" /> },
   { label: '通知设置', path: '/notify', icon: <Bell className="w-5 h-5" /> },
+  { label: '事件日历', path: '/events', icon: <Calendar className="w-5 h-5" /> },
 ];
 
 export function SideNav() {
