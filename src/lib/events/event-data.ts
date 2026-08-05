@@ -102,3 +102,19 @@ export function getEventDates(): string[] {
     return ma - mb;
   });
 }
+
+/**
+ * 获取所有事件（可编辑版本）
+ */
+export function getEvents(): MarketEvent[] {
+  return [...MARKET_EVENTS];
+}
+
+/**
+ * 保存事件（内存存储，生产环境应使用数据库）
+ */
+export function saveEvents(events: MarketEvent[]): void {
+  // 清空并重新填充
+  MARKET_EVENTS.length = 0;
+  MARKET_EVENTS.push(...events);
+}

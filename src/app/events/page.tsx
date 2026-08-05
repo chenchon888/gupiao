@@ -45,6 +45,7 @@ function saveEvents(events: MarketEvent[]) {
 
 export default function EventsPage() {
   const [events, setEvents] = useState<MarketEvent[]>([]);
+  const [collecting, setCollecting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [editingEvent, setEditingEvent] = useState<MarketEvent | null>(null);
@@ -61,6 +62,32 @@ export default function EventsPage() {
     setToast(msg);
     setTimeout(() => setToast(''), 2000);
   }, []);
+
+  // 自动收集事件
+  const handleCollect = useCallback(async () => {
+    setCollecting(true);
+    try {
+      const res = await fetch('/api/events/collect');
+      const json = await res.json();
+      if (json.success && json.data.length > 0) {
+        // 合并新事件，避免重复
+        setEvents(prev => {
+          const existingIds = new Set(prev.map(e => e.id));
+          const newEvents = json.data.filter((e: MarketEvent) => !existingIds.has(e.id));
+          const merged = [...prev, ...newEvents];
+          saveEvents(merged);
+          return merged;
+        });
+        showToast(`成功收集 ${json.data.length} 条事件`);
+      } else {
+        showToast('暂无新事件');
+      }
+    } catch (err) {
+      showToast('收集失败，请稍后重试');
+    } finally {
+      setCollecting(false);
+    }
+  }, [showToast]);
 
   // 添加/更新事件
   const handleSave = useCallback((event: MarketEvent) => {
@@ -153,6 +180,14 @@ export default function EventsPage() {
           >
             <RefreshCw className="w-3.5 h-3.5" />
             重置
+          </button>
+          <button
+            onClick={handleCollect}
+            disabled={collecting}
+            className="flex items-center gap-1.5 px-4 py-1.5 text-sm bg-emerald-600 hover:bg-emerald-500 disabled:bg-emerald-800 disabled:opacity-50 rounded-md transition-colors text-white font-medium"
+          >
+            <RefreshCw className={`w-4 h-4 ${collecting ? 'animate-spin' : ''}`} />
+            {collecting ? '收集中...' : '自动收集'}
           </button>
           <button
             onClick={() => { setEditingEvent(null); setShowForm(true); }}

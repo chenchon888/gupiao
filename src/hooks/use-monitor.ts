@@ -40,11 +40,40 @@ export function useMonitor(): UseMonitorReturn {
   const [intradayPreClose, setIntradayPreClose] = useState(0);
   const [lowBuyZone, setLowBuyZone] = useState<[number, number]>([0, 0]);
   const [highSellZone, setHighSellZone] = useState<[number, number]>([0, 0]);
-  const [marketOpen, setMarketOpen] = useState(true);
+  const [marketOpen, setMarketOpen] = useState(false);
   const [monitoring, setMonitoring] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [notificationEnabled, setNotificationEnabled] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
+
+  // 检查A股交易时间
+  const checkMarketOpen = useCallback(() => {
+    const now = new Date();
+    const day = now.getDay();
+    // 周末不开盘
+    if (day === 0 || day === 6) return false;
+    const hours = now.getHours();
+    const minutes = now.getMinutes();
+    const time = hours * 60 + minutes;
+    // 上午 9:30 - 11:30, 下午 13:00 - 15:00
+    const morningStart = 9 * 60 + 30;  // 9:30
+    const morningEnd = 11 * 60 + 30;   // 11:30
+    const afternoonStart = 13 * 60;    // 13:00
+    const afternoonEnd = 15 * 60;      // 15:00
+    return (time >= morningStart && time <= morningEnd) || 
+           (time >= afternoonStart && time <= afternoonEnd);
+  }, []);
+
+  // 定时检查交易时间
+  useEffect(() => {
+    const checkAndSet = () => {
+      const isOpen = checkMarketOpen();
+      setMarketOpen(isOpen);
+    };
+    checkAndSet();
+    const interval = setInterval(checkAndSet, 30000); // 每30秒检查一次
+    return () => clearInterval(interval);
+  }, [checkMarketOpen]);
 
   // 分时数据按股票缓存
   const intradayCacheRef = useRef<Record<string, MinuteDataPoint[]>>({});
@@ -227,10 +256,21 @@ export function useMonitor(): UseMonitorReturn {
     if (!monitoring || stockPool.length === 0) return;
 
     const interval = setInterval(() => {
+      // 检查是否在交易时间内
+      const now = new Date();
+      const h = now.getHours();
+      const m = now.getMinutes();
+      const time = h * 60 + m;
+      const day = now.getDay();
+      // 周末不交易
+      if (day === 0 || day === 6) return;
+      // 非交易时间不交易 (9:30-11:30, 13:00-15:00)
+      if (!((time >= 570 && time <= 690) || (time >= 780 && time <= 900))) return;
+
       const newPrices: Record<string, number> = { ...currentPrices };
       const newChanges: Record<string, number> = { ...currentChanges };
       const newAlerts: AlertItem[] = [];
-      const now = Date.now();
+      const nowTs = Date.now();
 
       stockPool.forEach(stock => {
         const cache = intradayCacheRef.current[stock.fullCode];
@@ -246,7 +286,7 @@ export function useMonitor(): UseMonitorReturn {
         newChanges[stock.fullCode] = ((point.price - stock.preClose) / stock.preClose) * 100;
 
         // 检查预警
-        const alert = checkAlerts(stock, point.price, newChanges[stock.fullCode], now);
+        const alert = checkAlerts(stock, point.price, newChanges[stock.fullCode], nowTs);
         if (alert) {
           newAlerts.push(alert);
         }
