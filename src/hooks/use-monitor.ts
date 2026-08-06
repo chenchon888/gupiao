@@ -25,6 +25,8 @@ interface UseMonitorReturn {
   toggleMonitoring: () => void;
   toggleNotification: () => void;
   toggleSound: () => void;
+  addStock: (code: string, name: string, market: string) => Promise<boolean>;
+  removeStock: (fullCode: string) => Promise<boolean>;
 }
 
 const ALERT_COOLDOWN = 60000; // 同一只股票同一类型预警冷却时间1分钟
@@ -385,6 +387,72 @@ export function useMonitor(): UseMonitorReturn {
     setSoundEnabled(prev => !prev);
   }, []);
 
+  // 添加股票到监控池
+  const addStock = useCallback(async (code: string, name: string) => {
+    try {
+      const res = await fetch('/api/monitor/stocks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code, name }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setStockPool(prev => {
+          if (prev.some(s => s.code === code)) return prev;
+          const newStock: StockPoolItem = {
+            code,
+            name,
+            market: code.startsWith('6') ? 'SH' : 'SZ',
+            fullCode: (code.startsWith('6') ? 'SH' : 'SZ') + code,
+            price: 0,
+            change: 0,
+            changePercent: 0,
+            preClose: 0,
+            avgAmount5d: 0,
+            avgAmplitude5d: 0,
+            high5d: 0,
+            low5d: 0,
+            high52w: 0,
+            low52w: 0,
+            themes: [],
+            todayHigh: 0,
+            todayLow: 0,
+            todayOpen: 0,
+            todayAmount: 0,
+            turnoverRate: 0,
+            updateTime: new Date().toISOString(),
+            lowBuyLower: 0,
+            lowBuyUpper: 0,
+            highSellLower: 0,
+            highSellUpper: 0,
+            lowBuyZone: [0, 0],
+            highSellZone: [0, 0],
+          };
+          return [...prev, newStock];
+        });
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // 从监控池移除股票
+  const removeStock = useCallback(async (code: string) => {
+    try {
+      const res = await fetch(`/api/monitor/stocks?code=${code}`, { method: 'DELETE' });
+      const json = await res.json();
+      if (json.success) {
+        setStockPool(prev => prev.filter(s => s.code !== code));
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }, []);
+
   return {
     stockPool,
     selectedStock,
@@ -406,5 +474,7 @@ export function useMonitor(): UseMonitorReturn {
     toggleMonitoring,
     toggleNotification,
     toggleSound,
+    addStock,
+    removeStock,
   };
 }

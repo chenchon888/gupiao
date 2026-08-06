@@ -15,18 +15,16 @@ export async function GET(request: NextRequest) {
  */
 export async function POST(request: NextRequest) {
   try {
-    // 尝试使用 web search 收集事件
     let newEvents: MarketEvent[] = [];
     
+    // 尝试使用 web search 收集事件
     try {
-      // 动态导入，避免在构建时失败
       const { SearchClient, Config, HeaderUtils } = await import('coze-coding-dev-sdk');
       
       const customHeaders = HeaderUtils.extractForwardHeaders(request.headers);
       const config = new Config();
       const client = new SearchClient(config, customHeaders);
 
-      // 搜索近期A股重要事件
       const queries = [
         'A股本月重要事件 政策 会议 数据发布',
         'A股行业动态 新产品发布 技术突破',
@@ -53,11 +51,9 @@ export async function POST(request: NextRequest) {
           }
         } catch (searchError) {
           console.warn('搜索查询失败:', query, searchError);
-          // 继续处理其他查询
         }
       }
 
-      // 解析搜索结果，提取事件
       const existingEvents = getEvents();
 
       for (const result of allResults) {
@@ -73,11 +69,9 @@ export async function POST(request: NextRequest) {
       }
     } catch (importError) {
       console.warn('Web search 不可用，使用示例数据:', importError);
-      // 如果 web search 不可用，返回示例事件
       newEvents = generateSampleEvents();
     }
 
-    // 合并新事件到现有事件
     if (newEvents.length > 0) {
       const existingEvents = getEvents();
       const updatedEvents = [...existingEvents, ...newEvents];
@@ -96,7 +90,6 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     console.error('事件收集失败:', error);
-    // 即使失败也返回成功，避免前端报错
     return NextResponse.json({
       success: true,
       data: {
@@ -108,11 +101,7 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/**
- * 从文本中解析事件
- */
 function parseEventFromText(title: string, snippet: string, publishTime?: string): MarketEvent | null {
-  // 尝试提取日期
   const dateMatch = title.match(/(\d{1,2})月(\d{1,2})日/) ||
                     snippet.match(/(\d{1,2})月(\d{1,2})日/);
   
@@ -139,9 +128,6 @@ function parseEventFromText(title: string, snippet: string, publishTime?: string
   };
 }
 
-/**
- * 从文本中提取相关板块和个股
- */
 function extractRelatedSectors(text: string): Array<{ sector: string; stocks: string[] }> {
   const related: Array<{ sector: string; stocks: string[] }> = [];
 
@@ -164,9 +150,6 @@ function extractRelatedSectors(text: string): Array<{ sector: string; stocks: st
   return related;
 }
 
-/**
- * 从文本中提取股票名称
- */
 function extractStockNames(text: string): string[] {
   const stocks: string[] = [];
   
@@ -185,9 +168,6 @@ function extractStockNames(text: string): string[] {
   return [...new Set(stocks)];
 }
 
-/**
- * 生成示例事件（当 web search 不可用时）
- */
 function generateSampleEvents(): MarketEvent[] {
   const now = new Date();
   const month = now.getMonth() + 1;

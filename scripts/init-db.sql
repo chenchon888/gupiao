@@ -182,3 +182,72 @@ INSERT INTO stocks (code, market, full_code, name, industry) VALUES
   ('600585', 'SH', 'SH600585', '海螺水泥', '建材'),
   ('000725', 'SZ', 'SZ000725', '京东方A', '面板')
 ON CONFLICT (full_code) DO NOTHING;
+
+-- ============================================================
+-- 10. 波段监控股票池表
+-- ============================================================
+CREATE TABLE IF NOT EXISTS monitor_stocks (
+  id SERIAL PRIMARY KEY,
+  full_code VARCHAR(15) NOT NULL,
+  name VARCHAR(50) NOT NULL,
+  added_at TIMESTAMP DEFAULT NOW(),
+  is_active BOOLEAN DEFAULT TRUE,
+  UNIQUE(full_code)
+);
+
+-- ============================================================
+-- 11. 量化分析股票池表
+-- ============================================================
+CREATE TABLE IF NOT EXISTS quant_stocks (
+  id SERIAL PRIMARY KEY,
+  full_code VARCHAR(15) NOT NULL,
+  name VARCHAR(50) NOT NULL,
+  added_at TIMESTAMP DEFAULT NOW(),
+  is_active BOOLEAN DEFAULT TRUE,
+  UNIQUE(full_code)
+);
+
+-- ============================================================
+-- 12. 事件日历表
+-- ============================================================
+CREATE TABLE IF NOT EXISTS market_events (
+  id SERIAL PRIMARY KEY,
+  event_date DATE NOT NULL,
+  title VARCHAR(200) NOT NULL,
+  sector VARCHAR(100),
+  stocks TEXT,  -- JSON array of stock names
+  source VARCHAR(50),  -- manual/auto
+  created_at TIMESTAMP DEFAULT NOW()
+);
+
+-- ============================================================
+-- 初始化波段监控股票池（预置10只人气股）
+-- ============================================================
+INSERT INTO monitor_stocks (full_code, name) VALUES
+  ('SH600519', '贵州茅台'),
+  ('SZ000858', '五粮液'),
+  ('SZ000001', '平安银行'),
+  ('SH600036', '招商银行'),
+  ('SH601318', '中国平安'),
+  ('SZ000333', '美的集团'),
+  ('SZ002594', '比亚迪'),
+  ('SZ300750', '宁德时代'),
+  ('SH601012', '隆基绿能'),
+  ('SZ000725', '京东方A')
+ON CONFLICT (full_code) DO NOTHING;
+
+-- ============================================================
+-- 初始化量化分析股票池（预置10只人气股）
+-- ============================================================
+INSERT INTO quant_stocks (full_code, name) VALUES
+  ('SH600519', '贵州茅台'),
+  ('SZ000858', '五粮液'),
+  ('SZ000001', '平安银行'),
+  ('SH600036', '招商银行'),
+  ('SH601318', '中国平安'),
+  ('SZ000333', '美的集团'),
+  ('SZ002594', '比亚迪'),
+  ('SZ300750', '宁德时代'),
+  ('SH601012', '隆基绿能'),
+  ('SZ000725', '京东方A')
+ON CONFLICT (full_code) DO NOTHING;

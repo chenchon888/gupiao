@@ -20,6 +20,12 @@ function getPool(): Pool {
   return pool;
 }
 
+// 通用查询函数
+export async function query(text: string, params?: unknown[]) {
+  const p = getPool();
+  return p.query(text, params);
+}
+
 // 检查数据库是否可用
 export async function isDatabaseAvailable(): Promise<boolean> {
   try {
