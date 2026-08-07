@@ -6,6 +6,7 @@ import ReactECharts from 'echarts-for-react';
 import {
   RefreshCw, TrendingUp, TrendingDown, BarChart3, Settings,
   ChevronDown, ChevronUp, Filter, Zap, Target, Layers,
+  Database, Search, X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -52,6 +53,92 @@ export default function QuantPage() {
   const [initialCapital, setInitialCapital] = useState(100000);
   const [positionRatio, setPositionRatio] = useState(100);
   const [loading, setLoading] = useState(false);
+
+  // 量化股票池管理
+  const [quantStocks, setQuantStocks] = useState<{fullCode: string; name: string}[]>([]);
+  const [searchKeyword, setSearchKeyword] = useState('');
+  const [searchResults, setSearchResults] = useState<{code: string; name: string; fullCode: string}[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  const handleAddStock = async (code: string) => {
+    try {
+      const res = await fetch('/api/quant/stocks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fullCode: code }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setSearchKeyword('');
+        setSearchResults([]);
+        loadQuantStocks();
+      }
+    } catch (e) {
+      console.error('添加失败', e);
+    }
+  };
+
+  const handleRemoveStock = async (fullCode: string) => {
+    try {
+      const res = await fetch(`/api/quant/stocks?fullCode=${encodeURIComponent(fullCode)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (data.success) {
+        loadQuantStocks();
+      }
+    } catch (e) {
+      console.error('删除失败', e);
+    }
+  };
+
+  // 加载量化股票池
+  useEffect(() => {
+    loadQuantStocks();
+  }, []);
+
+  const loadQuantStocks = async () => {
+    try {
+      const res = await fetch('/api/quant/stocks');
+      const json = await res.json();
+      if (json.success) setQuantStocks(json.data);
+    } catch {}
+  };
+
+  const addQuantStock = async (stock: {code: string; name: string; market: string; fullCode: string}) => {
+    try {
+      await fetch('/api/quant/stocks', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ fullCode: stock.fullCode, name: stock.name }),
+      });
+      setSearchKeyword('');
+      setSearchResults([]);
+      loadQuantStocks();
+    } catch {}
+  };
+
+  const removeQuantStock = async (fullCode: string) => {
+    try {
+      await fetch('/api/quant/stocks', {
+        method: 'DELETE',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ fullCode }),
+      });
+      loadQuantStocks();
+    } catch {}
+  };
+
+  const searchStock = async (kw: string) => {
+    if (!kw.trim()) { setSearchResults([]); return; }
+    setSearching(true);
+    try {
+      const res = await fetch(`/api/stock/search?q=${encodeURIComponent(kw)}`);
+      const json = await res.json();
+      if (json.success) setSearchResults(json.data);
+    } catch {}
+    setSearching(false);
+  };
 
   // 初始化
   useEffect(() => {
@@ -328,6 +415,52 @@ export default function QuantPage() {
             <StatCard label="平均持仓" value={`${backtestResult.holdDays}天`} valueClass="text-amber-400" />
           </div>
         )}
+
+        {/* 股票池管理 */}
+        <Card className="flex-shrink-0">
+          <CardHeader className="py-2 px-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Database className="w-4 h-4 text-blue-500" />
+                <CardTitle className="text-sm font-semibold">股票池管理</CardTitle>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    type="text"
+                    placeholder="输入股票代码/名称搜索添加..."
+                    className="h-7 w-56 rounded-md border border-input bg-background pl-7 pr-2 text-xs outline-none focus:border-blue-500"
+                    value={searchKeyword}
+                    onChange={(e) => setSearchKeyword(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && searchKeyword.trim()) {
+                        handleAddStock(searchKeyword.trim());
+                        setSearchKeyword('');
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          </CardHeader>
+          <CardContent className="py-2 px-4">
+            <div className="flex flex-wrap gap-1.5">
+              {quantStocks.map((stock) => (
+                <div key={stock.fullCode} className="flex items-center gap-1 px-2 py-0.5 bg-blue-500/10 border border-blue-500/20 rounded text-xs">
+                  <span className="text-blue-400 font-medium">{stock.name}</span>
+                  <span className="text-muted-foreground">{stock.fullCode}</span>
+                  <button
+                    onClick={() => handleRemoveStock(stock.fullCode)}
+                    className="ml-0.5 text-muted-foreground hover:text-red-400 transition-colors"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
 
         <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3">
 

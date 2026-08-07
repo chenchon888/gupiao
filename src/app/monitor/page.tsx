@@ -36,11 +36,21 @@ export default function MonitorPage() {
     toggleMonitoring,
     toggleNotification,
     toggleSound,
+    addStock,
+    removeStock,
   } = useMonitor();
 
   const handleSelectStock = (stock: SearchResult) => {
     // 点击搜索结果跳转到行情分析页
     router.push(`/?code=${stock.fullCode}`);
+  };
+
+  const handleAddStock = (stock: SearchResult) => {
+    addStock(stock.code, stock.name, stock.market);
+  };
+
+  const handleRemoveStock = (fullCode: string) => {
+    removeStock(fullCode);
   };
 
   return (
@@ -160,6 +170,8 @@ export default function MonitorPage() {
             refreshing={refreshing}
             currentPrices={currentPrices}
             currentChanges={currentChanges}
+            onAddStock={handleAddStock}
+            onRemoveStock={(fullCode) => removeStock(fullCode)}
           />
         </div>
 
