@@ -60,12 +60,12 @@ export default function QuantPage() {
   const [searchResults, setSearchResults] = useState<{code: string; name: string; fullCode: string}[]>([]);
   const [searching, setSearching] = useState(false);
 
-  const handleAddStock = async (code: string) => {
+  const handleAddStock = async (fullCode: string, name: string) => {
     try {
       const res = await fetch('/api/quant/stocks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fullCode: code }),
+        body: JSON.stringify({ fullCode, name }),
       });
       const data = await res.json();
       if (data.success) {
@@ -432,14 +432,39 @@ export default function QuantPage() {
                     placeholder="输入股票代码/名称搜索添加..."
                     className="h-7 w-56 rounded-md border border-input bg-background pl-7 pr-2 text-xs outline-none focus:border-blue-500"
                     value={searchKeyword}
-                    onChange={(e) => setSearchKeyword(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && searchKeyword.trim()) {
-                        handleAddStock(searchKeyword.trim());
-                        setSearchKeyword('');
+                    onChange={(e) => {
+                      setSearchKeyword(e.target.value);
+                      if (e.target.value.trim().length >= 2) {
+                        searchStock(e.target.value.trim());
+                      } else {
+                        setSearchResults([]);
                       }
                     }}
+                    onFocus={() => {
+                      if (searchKeyword.trim().length >= 2) {
+                        searchStock(searchKeyword.trim());
+                      }
+                    }}
+                    onBlur={() => setTimeout(() => setSearchResults([]), 200)}
                   />
+                  {searchResults.length > 0 && (
+                    <div className="absolute top-full left-0 mt-1 w-56 max-h-48 overflow-y-auto rounded-md border border-border bg-card shadow-lg z-50">
+                      {searchResults.map((result) => (
+                        <button
+                          key={result.fullCode}
+                          className="w-full text-left px-3 py-1.5 text-xs hover:bg-accent flex items-center justify-between"
+                          onMouseDown={() => {
+                            handleAddStock(result.fullCode, result.name);
+                            setSearchKeyword('');
+                            setSearchResults([]);
+                          }}
+                        >
+                          <span className="font-medium">{result.name}</span>
+                          <span className="text-muted-foreground">{result.fullCode}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

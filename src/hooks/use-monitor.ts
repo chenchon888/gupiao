@@ -388,22 +388,24 @@ export function useMonitor(): UseMonitorReturn {
   }, []);
 
   // 添加股票到监控池
-  const addStock = useCallback(async (code: string, name: string) => {
+  const addStock = useCallback(async (code: string, name: string, market?: string) => {
     try {
+      const mkt = market || (code.startsWith('6') ? 'SH' : 'SZ');
+      const fullCode = mkt + code;
       const res = await fetch('/api/monitor/stocks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code, name }),
+        body: JSON.stringify({ fullCode, name }),
       });
       const json = await res.json();
       if (json.success) {
         setStockPool(prev => {
-          if (prev.some(s => s.code === code)) return prev;
+          if (prev.some(s => s.fullCode === fullCode)) return prev;
           const newStock: StockPoolItem = {
             code,
             name,
-            market: code.startsWith('6') ? 'SH' : 'SZ',
-            fullCode: (code.startsWith('6') ? 'SH' : 'SZ') + code,
+            market: mkt,
+            fullCode,
             price: 0,
             change: 0,
             changePercent: 0,
@@ -439,12 +441,12 @@ export function useMonitor(): UseMonitorReturn {
   }, []);
 
   // 从监控池移除股票
-  const removeStock = useCallback(async (code: string) => {
+  const removeStock = useCallback(async (fullCode: string) => {
     try {
-      const res = await fetch(`/api/monitor/stocks?code=${code}`, { method: 'DELETE' });
+      const res = await fetch(`/api/monitor/stocks?fullCode=${encodeURIComponent(fullCode)}`, { method: 'DELETE' });
       const json = await res.json();
       if (json.success) {
-        setStockPool(prev => prev.filter(s => s.code !== code));
+        setStockPool(prev => prev.filter(s => s.fullCode !== fullCode));
         return true;
       }
       return false;
