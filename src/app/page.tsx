@@ -10,6 +10,7 @@ import { MarketOverviewPanel } from '@/components/market-overview-panel';
 import { WatchlistSidebar } from '@/components/watchlist-sidebar';
 import AppLayout from '@/components/app-layout';
 import type { SearchResult, StockQuote, KLineData, KLinePeriod, Fundamentals } from '@/types/stock';
+import { MoneyFlowPanel } from '@/components/money-flow-panel';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 
 // 默认初始股票
@@ -156,8 +157,9 @@ function StockApp() {
                   <TabsTrigger value="technical" className="text-sm">技术分析</TabsTrigger>
                   <TabsTrigger value="fundamentals" className="text-sm">基本面</TabsTrigger>
                 </TabsList>
-                <TabsContent value="technical" className="mt-0">
+                <TabsContent value="technical" className="mt-0 space-y-4">
                   <TechnicalIndicators data={klineData} loading={loading} />
+                  {currentStock && <MoneyFlowPanel stockCode={currentStock.fullCode} />}
                 </TabsContent>
                 <TabsContent value="fundamentals" className="mt-0">
                   {fundamentals && (

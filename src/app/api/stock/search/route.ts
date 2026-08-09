@@ -2,6 +2,15 @@ import { NextResponse } from 'next/server';
 import { searchStock } from '@/lib/stock-api';
 import { searchRealStock } from '@/lib/real-stock-api';
 
+/** 解码 Unicode 转义序列，如 \u4eac\u4e1c\u65b9A → 京东方A */
+function decodeName(name: string): string {
+  try {
+    return name.replace(/\\u([\da-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  } catch {
+    return name;
+  }
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const keyword = searchParams.get('q') || '';
@@ -11,7 +20,12 @@ export async function GET(request: Request) {
     const realResults = await searchRealStock(keyword);
     
     if (realResults.length > 0) {
-      return NextResponse.json({ success: true, data: realResults });
+      // 解码名称中的 Unicode 转义
+      const decoded = realResults.map(r => ({
+        ...r,
+        name: decodeName(r.name),
+      }));
+      return NextResponse.json({ success: true, data: decoded });
     }
 
     // 如果真实搜索无结果，降级到模拟数据
