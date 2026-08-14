@@ -1,10 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
 import { generateStockPool } from '@/lib/monitor-api';
+import fs from 'fs';
+import path from 'path';
 
-// 内存存储（数据库不可用时的备用方案）
-let inMemoryStocks: { fullCode: string; name: string; addedAt: string; isActive: boolean }[] = [];
-let useInMemory = false;
+const DATA_FILE = path.join(process.cwd(), '.monitor-stocks.json');
+const INIT_FLAG_FILE = path.join(process.cwd(), '.monitor-stocks-initialized');
+
+interface StockRecord {
+  fullCode: string;
+  name: string;
+  addedAt: string;
+  isActive: boolean;
+}
+
+/** 从文件读取内存存储 */
+function loadStocks(): StockRecord[] {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      return JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'));
+    }
+  } catch {}
+  return [];
+}
+
+/** 保存到文件 */
+function saveStocks(stocks: StockRecord[]) {
+  try {
+    fs.writeFileSync(DATA_FILE, JSON.stringify(stocks), 'utf-8');
+  } catch {}
+}
 
 // GET /api/monitor/stocks - 获取波段监控股票池
 export async function GET() {
@@ -12,7 +37,6 @@ export async function GET() {
     const result = await query(
       'SELECT id, full_code, name, added_at, is_active FROM monitor_stocks WHERE is_active = true ORDER BY added_at DESC'
     );
-    useInMemory = false;
     return NextResponse.json({
       success: true,
       data: result.rows.map(row => ({
@@ -23,22 +47,25 @@ export async function GET() {
         isActive: row.is_active,
       })),
     });
-  } catch (error) {
-    console.error('Failed to fetch monitor stocks from DB, using in-memory fallback:', error);
-    useInMemory = true;
-    // 如果内存中没有数据，使用默认股票池初始化
-    if (inMemoryStocks.length === 0) {
+  } catch {
+    // 数据库不可用，使用文件存储
+    let stocks = loadStocks();
+    // 仅在首次初始化时填充默认股票池，用户清空后不再重新生成
+    if (stocks.length === 0 && !fs.existsSync(INIT_FLAG_FILE)) {
       const fallbackPool = generateStockPool();
-      inMemoryStocks = fallbackPool.map(s => ({
+      stocks = fallbackPool.map(s => ({
         fullCode: s.fullCode,
         name: s.name,
         addedAt: new Date().toISOString(),
         isActive: true,
       }));
+      saveStocks(stocks);
+      // 标记已初始化
+      try { fs.writeFileSync(INIT_FLAG_FILE, '1', 'utf-8'); } catch {}
     }
     return NextResponse.json({
       success: true,
-      data: inMemoryStocks.filter(s => s.isActive),
+      data: stocks.filter(s => s.isActive),
       fallback: true,
     });
   }
@@ -75,20 +102,21 @@ export async function POST(request: NextRequest) {
         },
       });
     } catch {
-      // 数据库不可用，使用内存存储
-      useInMemory = true;
-      const existing = inMemoryStocks.find(s => s.fullCode === fullCode);
+      // 数据库不可用，使用文件存储
+      const stocks = loadStocks();
+      const existing = stocks.find(s => s.fullCode === fullCode);
       if (existing) {
         existing.isActive = true;
         existing.name = name;
       } else {
-        inMemoryStocks.push({
+        stocks.push({
           fullCode,
           name,
           addedAt: new Date().toISOString(),
           isActive: true,
         });
       }
+      saveStocks(stocks);
       return NextResponse.json({
         success: true,
         data: { fullCode, name, addedAt: new Date().toISOString() },
@@ -105,10 +133,23 @@ export async function POST(request: NextRequest) {
 }
 
 // DELETE /api/monitor/stocks - 从监控池删除股票
+// DELETE /api/monitor/stocks?fullCode=all - 清空全部
 export async function DELETE(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const fullCode = searchParams.get('fullCode');
+
+    // 清空全部
+    if (fullCode === 'all') {
+      try {
+        await query('UPDATE monitor_stocks SET is_active = false');
+        return NextResponse.json({ success: true });
+      } catch {
+        // 清空文件存储，保留初始化标记防止自动填充
+        saveStocks([]);
+        return NextResponse.json({ success: true, fallback: true });
+      }
+    }
 
     if (!fullCode) {
       return NextResponse.json(
@@ -125,12 +166,13 @@ export async function DELETE(request: NextRequest) {
       );
       return NextResponse.json({ success: true });
     } catch {
-      // 数据库不可用，使用内存存储
-      useInMemory = true;
-      const stock = inMemoryStocks.find(s => s.fullCode === fullCode);
+      // 数据库不可用，使用文件存储
+      const stocks = loadStocks();
+      const stock = stocks.find(s => s.fullCode === fullCode);
       if (stock) {
         stock.isActive = false;
       }
+      saveStocks(stocks);
       return NextResponse.json({ success: true, fallback: true });
     }
   } catch (error) {

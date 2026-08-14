@@ -53,6 +53,13 @@ export default function MonitorPage() {
     removeStock(fullCode);
   };
 
+  const handleClearAll = async () => {
+    try {
+      await fetch('/api/monitor/stocks?fullCode=all', { method: 'DELETE' });
+      refreshStockPool();
+    } catch {}
+  };
+
   return (
     <div className="min-h-screen flex flex-col bg-background text-foreground">
       <StockHeader onSelectStock={handleSelectStock} />
@@ -172,6 +179,7 @@ export default function MonitorPage() {
             currentChanges={currentChanges}
             onAddStock={handleAddStock}
             onRemoveStock={(fullCode) => removeStock(fullCode)}
+            onClearAll={handleClearAll}
           />
         </div>
 

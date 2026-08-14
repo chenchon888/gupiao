@@ -60,6 +60,13 @@ export default function QuantPage() {
   const [searchResults, setSearchResults] = useState<{code: string; name: string; fullCode: string}[]>([]);
   const [searching, setSearching] = useState(false);
 
+  const handleClearAll = async () => {
+    try {
+      await fetch('/api/quant/stocks?fullCode=all', { method: 'DELETE' });
+      loadQuantStocks();
+    } catch {}
+  };
+
   const handleAddStock = async (fullCode: string, name: string) => {
     try {
       const res = await fetch('/api/quant/stocks', {
@@ -466,6 +473,15 @@ export default function QuantPage() {
                     </div>
                   )}
                 </div>
+                {quantStocks.length > 0 && (
+                  <button
+                    onClick={handleClearAll}
+                    className="h-7 px-2 text-xs text-destructive hover:text-destructive/80 hover:bg-destructive/10 rounded border border-destructive/30 transition-colors"
+                    title="清空全部"
+                  >
+                    清空
+                  </button>
+                )}
               </div>
             </div>
           </CardHeader>

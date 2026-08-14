@@ -21,6 +21,7 @@ interface StockPoolListProps {
   currentChanges?: Record<string, number>;
   onAddStock?: (stock: SearchResult) => void;
   onRemoveStock?: (fullCode: string) => void;
+  onClearAll?: () => void;
 }
 
 export function StockPoolList({
@@ -33,6 +34,7 @@ export function StockPoolList({
   currentChanges,
   onAddStock,
   onRemoveStock,
+  onClearAll,
 }: StockPoolListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
@@ -73,6 +75,17 @@ export function StockPoolList({
           </Badge>
         </CardTitle>
         <div className="flex items-center gap-1">
+          {onClearAll && stocks.length > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={onClearAll}
+              className="h-8 w-8 text-destructive hover:text-destructive"
+              title="清空全部"
+            >
+              <X className="w-3.5 h-3.5" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"
