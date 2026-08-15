@@ -65,7 +65,7 @@ export function StockPoolList({
   };
 
   return (
-    <Card className="overflow-hidden h-full flex flex-col">
+    <Card className="h-full flex flex-col">
       <CardHeader className="pb-2 flex flex-row items-center justify-between">
         <CardTitle className="text-base font-semibold flex items-center gap-2">
           <DollarSign className="w-4 h-4 text-blue-500" />
