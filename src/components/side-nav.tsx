@@ -1,7 +1,7 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { TrendingUp, LineChart, Activity, Menu, X, BarChart3, Bell, Calendar, Newspaper } from 'lucide-react';
+import { TrendingUp, LineChart, Activity, Menu, X, BarChart3, Bell, Calendar, Newspaper, Globe } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,7 @@ const navItems: NavItem[] = [
   { label: '通知设置', path: '/notify', icon: <Bell className="w-5 h-5" /> },
   { label: '事件日历', path: '/events', icon: <Calendar className="w-5 h-5" /> },
   { label: '新闻联播', path: '/news', icon: <Newspaper className="w-5 h-5" /> },
+  { label: '美股大盘', path: '/us-market', icon: <Globe className="w-5 h-5" /> },
 ];
 
 export function SideNav() {
