@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRealKLine } from '@/lib/real-stock-api';
+import { cachedJson } from '@/lib/utils';
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams;
@@ -12,7 +13,7 @@ export async function GET(request: NextRequest) {
 
   try {
     const data = await getRealKLine(code, period, 240);
-    return NextResponse.json({ success: true, data });
+    return cachedJson({ success: true, data }, 'kline');
   } catch (e) {
     return NextResponse.json(
       { success: false, error: e instanceof Error ? e.message : '获取K线失败' },

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { StockHeader } from '@/components/stock-header';
 import { StockQuoteCard } from '@/components/stock-quote-card';
 import { KLineChart } from '@/components/kline-chart';
@@ -111,13 +111,13 @@ function StockApp() {
     return () => { cancelled = true; };
   }, [currentStock, klinePeriod]);
 
-  const handleSelectStock = (stock: SearchResult) => {
+  const handleSelectStock = useCallback((stock: SearchResult) => {
     setCurrentStock(stock);
-  };
+  }, []);
 
-  const handlePeriodChange = (period: KLinePeriod) => {
+  const handlePeriodChange = useCallback((period: KLinePeriod) => {
     setKlinePeriod(period);
-  };
+  }, []);
 
   return (
     <div className="min-h-screen">

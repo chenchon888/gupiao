@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { searchStock } from '@/lib/stock-api';
 import { searchRealStock } from '@/lib/real-stock-api';
+import { cachedJson } from '@/lib/utils';
 
 /** 解码 Unicode 转义序列，如 \u4eac\u4e1c\u65b9A → 京东方A */
 function decodeName(name: string): string {
@@ -25,16 +26,16 @@ export async function GET(request: Request) {
         ...r,
         name: decodeName(r.name),
       }));
-      return NextResponse.json({ success: true, data: decoded });
+      return cachedJson({ success: true, data: decoded }, 'search');
     }
 
     // 如果真实搜索无结果，降级到模拟数据
     const results = await searchStock(keyword);
-    return NextResponse.json({ success: true, data: results });
+    return cachedJson({ success: true, data: results }, 'search');
   } catch (error) {
     console.error('搜索失败:', error);
     // 出错时降级到模拟数据
     const results = await searchStock(keyword);
-    return NextResponse.json({ success: true, data: results });
+    return cachedJson({ success: true, data: results }, 'search');
   }
 }

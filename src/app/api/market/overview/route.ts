@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getRealQuote } from '@/lib/real-stock-api';
+import { cachedJson } from '@/lib/utils';
 
 const INDEX_CODES = [
   { code: 'SH000001', name: '上证指数' },
@@ -28,7 +29,7 @@ export async function GET() {
       }
     });
 
-    return NextResponse.json({ success: true, data: { indices } });
+    return cachedJson({ success: true, data: { indices } }, 'market');
   } catch (error) {
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : '获取市场概览失败' },

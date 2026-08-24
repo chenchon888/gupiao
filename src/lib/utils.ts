@@ -1,8 +1,32 @@
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { NextResponse } from 'next/server';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+/** 缓存时间（秒） */
+const CACHE_DURATIONS = {
+  quote: 10,
+  kline: 60,
+  search: 120,
+  news: 1800,
+  market: 300,
+  default: 0,
+} as const;
+
+/** 返回带缓存头的 JSON 响应 */
+export function cachedJson(data: unknown, type: keyof typeof CACHE_DURATIONS = 'default') {
+  const maxAge = CACHE_DURATIONS[type];
+  if (maxAge > 0) {
+    return NextResponse.json(data, {
+      headers: {
+        'Cache-Control': `public, max-age=${maxAge}, s-maxage=${maxAge}, stale-while-revalidate=${maxAge * 2}`,
+      },
+    });
+  }
+  return NextResponse.json(data);
 }
 
 /** 数字格式化，加千分位 */

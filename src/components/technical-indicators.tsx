@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useEffect, useState } from 'react';
+import { useMemo, useRef, useState, useEffect, memo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import type { EChartsOption } from 'echarts';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -19,7 +19,7 @@ interface TechnicalIndicatorsProps {
   loading?: boolean;
 }
 
-export function TechnicalIndicators({ data, loading }: TechnicalIndicatorsProps) {
+export const TechnicalIndicators = memo(function TechnicalIndicators({ data, loading }: TechnicalIndicatorsProps) {
   const { theme } = useTheme();
   const isDark = theme === 'dark';
   const textColor = isDark ? '#9ca3af' : '#6b7280';
@@ -349,4 +349,4 @@ export function TechnicalIndicators({ data, loading }: TechnicalIndicatorsProps)
       </CardContent>
     </Card>
   );
-}
+});

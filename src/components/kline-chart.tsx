@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useEffect } from 'react';
+import { useMemo, useRef, useEffect, memo } from 'react';
 import ReactECharts from 'echarts-for-react';
 import type { EChartsOption } from 'echarts';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
@@ -16,7 +16,7 @@ interface KLineChartProps {
   loading?: boolean;
 }
 
-export function KLineChart({ data, period, onPeriodChange, loading }: KLineChartProps) {
+export const KLineChart = memo(function KLineChart({ data, period, onPeriodChange, loading }: KLineChartProps) {
   const { theme } = useTheme();
   const chartRef = useRef<ReactECharts>(null);
 
@@ -276,4 +276,4 @@ export function KLineChart({ data, period, onPeriodChange, loading }: KLineChart
       </CardContent>
     </Card>
   );
-}
+});

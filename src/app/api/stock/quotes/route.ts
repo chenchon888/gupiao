@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getRealQuote } from '@/lib/real-stock-api';
+import { cachedJson } from '@/lib/utils';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
       }
     });
 
-    return NextResponse.json({ success: true, data: quotes });
+    return cachedJson({ success: true, data: quotes }, 'quote');
   } catch (error) {
     return NextResponse.json(
       { success: false, error: error instanceof Error ? error.message : '获取行情失败' },
