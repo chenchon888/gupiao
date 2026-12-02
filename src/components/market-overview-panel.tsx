@@ -27,28 +27,21 @@ interface MarketData {
 export function MarketOverviewPanel() {
   const [data, setData] = useState<MarketData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     let cancelled = false;
     async function fetchData() {
       setLoading(true);
+      setError('');
       try {
         const res = await fetch('/api/market/overview');
         const json = await res.json();
         if (cancelled) return;
-        if (json.success && json.data.indices.length > 0) {
-          // 结合真实指数数据和模拟的涨跌数据
-          setData({
-            indices: json.data.indices,
-            upCount: Math.floor(Math.random() * 1500) + 800,
-            downCount: Math.floor(Math.random() * 1200) + 600,
-            flatCount: Math.floor(Math.random() * 200) + 50,
-            limitUpCount: Math.floor(Math.random() * 30) + 5,
-            limitDownCount: Math.floor(Math.random() * 10) + 1,
-            totalAmount: Math.floor(Math.random() * 500000000000) + 500000000000,
-            marketHeat: Math.floor(Math.random() * 30) + 35,
-          });
-        }
+        if (!res.ok || !json.success) throw new Error(json.error || '真实市场概览暂不可用');
+        setData(json.data);
+      } catch (reason) {
+        if (!cancelled) setError(reason instanceof Error ? reason.message : '真实市场概览暂不可用');
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -72,7 +65,9 @@ export function MarketOverviewPanel() {
     );
   }
 
-  if (!data) return null;
+  if (!data) return (
+    <Card><CardContent className="py-6 text-sm text-destructive">{error || '暂无真实市场数据'}</CardContent></Card>
+  );
 
   const totalStocks = data.upCount + data.downCount + data.flatCount;
   const upRatio = totalStocks > 0 ? ((data.upCount / totalStocks) * 100).toFixed(1) : '0';

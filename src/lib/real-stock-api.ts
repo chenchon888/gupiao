@@ -1,5 +1,5 @@
-// 真实行情数据服务 - 基于腾讯财经公开接口
-// 数据来源：腾讯财经 web 接口，免费公开，仅供学习参考
+import { fetchExternalJson, fetchExternalText, getErrorMessage, numeric, toEastmoneySecId } from '@/lib/a-share';
+import type { SearchResult, StockPoolItem } from '@/types/stock';
 
 const TENCENT_QUOTE_BASE = 'https://qt.gtimg.cn';
 const TENCENT_KLINE_BASE = 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get';
@@ -12,17 +12,16 @@ export interface RealQuoteData {
   open: number;
   high: number;
   low: number;
-  volume: number; // 手
-  amount: number; // 万元
+  volume: number;
+  amount: number;
   change: number;
   changePercent: number;
   turnoverRate: number;
+  volumeRatio: number;
   pe: number;
   pb: number;
-  marketCap: number; // 亿
-  floatMarketCap: number; // 亿
-  high52w: number;
-  low52w: number;
+  marketCap: number;
+  floatMarketCap: number;
   updateTime: string;
   market: string;
 }
@@ -34,282 +33,207 @@ export interface RealKLinePoint {
   high: number;
   low: number;
   volume: number;
+  amount?: number;
+  turnoverRate?: number;
 }
 
-const MARKET_MAP: Record<string, string> = {
-  SH: 'sh',
-  SZ: 'sz',
-  HK: 'hk',
-  US: 'us',
-  USA: 'us',
-};
+export interface RealMinutePoint {
+  time: string;
+  price: number;
+  volume: number;
+  amount: number;
+  avgPrice: number;
+}
+
+const MARKET_MAP: Record<string, string> = { SH: 'sh', SZ: 'sz', HK: 'hk', US: 'us', USA: 'us' };
 
 function getTencentCode(fullCode: string): string {
-  const upCode = fullCode.toUpperCase();
-  for (const prefix of Object.keys(MARKET_MAP)) {
-    if (upCode.startsWith(prefix)) {
-      return MARKET_MAP[prefix] + upCode.slice(prefix.length);
-    }
-  }
-  // 默认按长度判断
-  if (/^\d{6}$/.test(fullCode)) {
-    if (fullCode.startsWith('6') || fullCode.startsWith('9')) return 'sh' + fullCode;
-    return 'sz' + fullCode;
-  }
+  const upper = fullCode.toUpperCase();
+  const prefix = Object.keys(MARKET_MAP).find((key) => upper.startsWith(key));
+  if (prefix) return MARKET_MAP[prefix] + upper.slice(prefix.length);
+  if (/^\d{6}$/.test(fullCode)) return `${fullCode.startsWith('6') || fullCode.startsWith('9') ? 'sh' : 'sz'}${fullCode}`;
   return fullCode.toLowerCase();
 }
 
 function detectMarket(fullCode: string): string {
-  const upCode = fullCode.toUpperCase();
-  if (upCode.startsWith('SH')) return 'SH';
-  if (upCode.startsWith('SZ')) return 'SZ';
-  if (upCode.startsWith('HK')) return 'HK';
-  if (upCode.startsWith('US') || upCode.startsWith('USA')) return 'US';
-  if (/^\d{6}$/.test(fullCode)) {
-    if (fullCode.startsWith('6') || fullCode.startsWith('9')) return 'SH';
-    return 'SZ';
-  }
-  return 'SH';
-}
-
-/**
- * 获取实时行情
- * @param code 股票代码，支持 SH600519 / 600519 / sh600519 等格式
- */
-export async function getRealQuote(code: string): Promise<RealQuoteData | null> {
-  const tencentCode = getTencentCode(code);
-  const market = detectMarket(code);
-  const url = `${TENCENT_QUOTE_BASE}/q=${tencentCode}`;
-
-  try {
-    const res = await fetch(url);
-    const buffer = await res.arrayBuffer();
-    // 腾讯接口返回 GBK 编码，用 TextDecoder 转 UTF-8
-    let text: string;
-    try {
-      text = new TextDecoder('gbk').decode(new Uint8Array(buffer));
-    } catch {
-      text = new TextDecoder().decode(new Uint8Array(buffer));
-    }
-
-    // 解析 v_xxx="..." 格式
-    const match = text.match(/"(.+?)"/);
-    if (!match) return null;
-
-    const fields = match[1].split('~');
-    if (fields.length < 45) return null;
-
-    // 字段说明（部分）：
-    // 0: 市场标识  1: 名称  2: 代码  3: 当前价  4: 昨收  5: 今开
-    // 6: 成交量(手)  7: 外盘  8: 内盘  9:买一  10: 买一量 ...
-    // 30: 时间  31: 涨跌额  32: 涨跌幅  33: 最高  34: 最低
-    // 38: 成交额(万)  39: 换手率  40: PE  41: 振幅
-    // 44: 流通市值  45: 总市值  46: 市净率 ...
-    const name = fields[1] || '';
-    const stockCode = fields[2] || code;
-    const price = parseFloat(fields[3]) || 0;
-    const preClose = parseFloat(fields[4]) || 0;
-    const open = parseFloat(fields[5]) || 0;
-    const volume = parseFloat(fields[6]) || 0; // 手
-    const amount = parseFloat(fields[37] || fields[38]) || 0; // 万元
-    const change = parseFloat(fields[31]) || 0;
-    const changePercent = parseFloat(fields[32]) || 0;
-    const high = parseFloat(fields[33]) || 0;
-    const low = parseFloat(fields[34]) || 0;
-    const turnoverRate = parseFloat(fields[38] || fields[39]) || 0;
-    const pe = parseFloat(fields[39] || fields[40]) || 0;
-    const pb = parseFloat(fields[46]) || 0;
-    const updateTime = fields[30] || '';
-
-    // 52周高低
-    const high52w = parseFloat(fields[33] || '0') * 1.1;
-    const low52w = parseFloat(fields[34] || '0') * 0.9;
-
-    // 市值（腾讯返回单位：亿）
-    let marketCap = 0;
-    let floatMarketCap = 0;
-    if (fields[45]) {
-      const totalMv = parseFloat(fields[45]);
-      marketCap = totalMv * 100000000; // 亿 -> 元
-    }
-    if (fields[44]) {
-      const floatMv = parseFloat(fields[44]);
-      floatMarketCap = floatMv * 100000000;
-    }
-
-    return {
-      code: stockCode,
-      name,
-      price,
-      preClose,
-      open,
-      high,
-      low,
-      volume: Math.round(volume * 100), // 手 -> 股
-      amount: amount * 10000, // 万 -> 元
-      change,
-      changePercent,
-      turnoverRate,
-      pe,
-      pb,
-      marketCap: marketCap, // 元
-      floatMarketCap: floatMarketCap,
-      high52w,
-      low52w,
-      updateTime: formatTime(updateTime),
-      market,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * 获取K线数据
- * @param code 股票代码
- * @param period day/week/month
- * @param count 数量
- */
-export async function getRealKLine(
-  code: string,
-  period: 'day' | 'week' | 'month' = 'day',
-  count: number = 120,
-): Promise<RealKLinePoint[]> {
-  const tencentCode = getTencentCode(code);
-  const periodMap: Record<string, string> = { day: 'day', week: 'week', month: 'month' };
-  const gtPeriod = periodMap[period] || 'day';
-  const url = `${TENCENT_KLINE_BASE}?param=${tencentCode},${gtPeriod},,,${count},qfq`;
-
-  try {
-    const res = await fetch(url);
-    const json = await res.json();
-
-    if (json.code !== 0 || !json.data) return [];
-
-    const stockData = json.data[tencentCode];
-    if (!stockData) return [];
-
-    // qfqday / day / week / month
-    const klineKey = `qfq${gtPeriod}`;
-    const data = stockData[klineKey] || stockData[gtPeriod] || [];
-
-    return data.map((item: string[]) => ({
-      date: item[0],
-      open: parseFloat(item[1]),
-      close: parseFloat(item[2]),
-      high: parseFloat(item[3] || item[1]),
-      low: parseFloat(item[4] || item[1]),
-      volume: parseFloat(item[5]) * 100, // 手 -> 股
-    }));
-  } catch {
-    return [];
-  }
+  const upper = fullCode.toUpperCase();
+  if (upper.startsWith('SH') || upper.startsWith('SZ') || upper.startsWith('HK')) return upper.slice(0, 2);
+  if (upper.startsWith('US')) return 'US';
+  return upper.startsWith('6') || upper.startsWith('9') ? 'SH' : 'SZ';
 }
 
 function formatTime(raw: string): string {
   if (!raw || raw.length < 14) return raw;
-  // 20260721092418 -> 2026/07/21 09:24:18
   return `${raw.slice(0, 4)}/${raw.slice(4, 6)}/${raw.slice(6, 8)} ${raw.slice(8, 10)}:${raw.slice(10, 12)}:${raw.slice(12, 14)}`;
 }
 
-/**
- * 搜索股票（接入腾讯财经真实搜索接口）
- * 支持搜索所有A股、港股、美股
- */
-export async function searchRealStock(keyword: string) {
-  const kw = keyword.trim();
-  if (!kw) return [];
+export async function getRealQuote(code: string): Promise<RealQuoteData> {
+  const tencentCode = getTencentCode(code);
+  const text = await fetchExternalText(`${TENCENT_QUOTE_BASE}/q=${tencentCode}`, { label: '腾讯实时行情', timeoutMs: 6500 }, 'gbk');
+  const match = text.match(/"(.+?)"/);
+  if (!match) throw new Error('实时行情接口未返回有效数据');
+  const fields = match[1].split('~');
+  if (fields.length < 47 || !fields[1]) throw new Error('未找到该股票的真实行情');
+  return {
+    code: fields[2] || code,
+    name: fields[1],
+    price: numeric(fields[3]),
+    preClose: numeric(fields[4]),
+    open: numeric(fields[5]),
+    volume: Math.round(numeric(fields[6]) * 100),
+    amount: numeric(fields[37]) * 10000,
+    change: numeric(fields[31]),
+    changePercent: numeric(fields[32]),
+    high: numeric(fields[33]),
+    low: numeric(fields[34]),
+    turnoverRate: numeric(fields[38]),
+    volumeRatio: numeric(fields[49]),
+    pe: numeric(fields[39]),
+    pb: numeric(fields[46]),
+    marketCap: numeric(fields[45]) * 100000000,
+    floatMarketCap: numeric(fields[44]) * 100000000,
+    updateTime: formatTime(fields[30] || ''),
+    market: detectMarket(code),
+  };
+}
 
-  try {
-    // 腾讯财经搜索接口
-    const url = `https://smartbox.gtimg.cn/s3/?v=2&q=${encodeURIComponent(kw)}&t=all`;
-    const response = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-        'Referer': 'https://www.gtimg.cn',
-      },
-    });
+interface TencentKlineResponse {
+  code: number;
+  msg?: string;
+  data?: Record<string, Record<string, string[][] | undefined>>;
+}
 
-    if (!response.ok) return [];
+interface SinaKLineRow { day: string; open: string; high: string; low: string; close: string; volume: string }
 
-    const buffer = await response.arrayBuffer();
-    const decoder = new TextDecoder('gbk');
-    const text = decoder.decode(buffer);
-
-    // 解析返回数据：v_hint="代码~名称~代码~拼音~市场~..."
-    const match = text.match(/v_hint="([^"]*)"/);
-    if (!match || !match[1]) return [];
-
-    const items = match[1].split('^').filter(Boolean);
-    const results: Array<{ code: string; name: string; market: string; fullCode: string }> = [];
-
-    for (const item of items.slice(0, 20)) {
-      const parts = item.split('~');
-      if (parts.length < 5) continue;
-
-      const marketCode = parts[0]; // sh、sz、hk、us
-      const code = parts[1];
-      const name = parts[2];
-
-      // 转换市场前缀
-      let market = '';
-      if (marketCode === 'sh') market = 'SH';
-      else if (marketCode === 'sz') market = 'SZ';
-      else if (marketCode === 'hk') market = 'HK';
-      else if (marketCode === 'us') market = 'US';
-      else continue;
-
-      results.push({
-        code,
-        name,
-        market,
-        fullCode: market + code,
-      });
+async function getSinaKLine(code: string, period: 'day' | 'week' | 'month', count: number): Promise<RealKLinePoint[]> {
+  const symbol = getTencentCode(code);
+  const requested = period === 'day' ? count : period === 'week' ? count * 5 : count * 23;
+  const url = `https://quotes.sina.cn/cn/api/jsonp_v2.php/var%20_kline=/CN_MarketDataService.getKLineData?symbol=${symbol}&scale=240&ma=no&datalen=${Math.min(1023, requested)}`;
+  const text = await fetchExternalText(url, { timeoutMs: 10_000, retries: 1 });
+  const start = text.indexOf('([');
+  const end = text.lastIndexOf('])');
+  if (start < 0 || end < 0) throw new Error('新浪K线返回格式异常');
+  const rows = JSON.parse(text.slice(start + 1, end + 1)) as SinaKLineRow[];
+  const daily: RealKLinePoint[] = rows.map((row) => ({ date: row.day, open: Number(row.open), close: Number(row.close), high: Number(row.high), low: Number(row.low), volume: Number(row.volume), amount: 0 }));
+  if (period === 'day') return daily.slice(-count);
+  const groups = new Map<string, RealKLinePoint[]>();
+  for (const row of daily) {
+    let key = row.date.slice(0, 7);
+    if (period === 'week') {
+      const date = new Date(`${row.date}T12:00:00Z`);
+      const offset = date.getUTCDay() === 0 ? 6 : date.getUTCDay() - 1;
+      date.setUTCDate(date.getUTCDate() - offset);
+      key = date.toISOString().slice(0, 10);
     }
+    const group = groups.get(key) || [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return Array.from(groups.values()).map((group) => ({ date: group[group.length - 1].date, open: group[0].open, close: group[group.length - 1].close, high: Math.max(...group.map((row) => row.high)), low: Math.min(...group.map((row) => row.low)), volume: group.reduce((sum, row) => sum + row.volume, 0), amount: 0 })).slice(-count);
+}
 
-    return results;
-  } catch (error) {
-    console.error('[RealStockAPI] 搜索失败:', error);
-    return [];
+export async function getRealKLine(code: string, period: 'day' | 'week' | 'month' = 'day', count = 120, throttle = true): Promise<RealKLinePoint[]> {
+  const tencentCode = getTencentCode(code);
+  try {
+    const json = await fetchExternalJson<TencentKlineResponse>(`${TENCENT_KLINE_BASE}?param=${tencentCode},${period},,,${count},qfq`, { label: '腾讯历史K线', throttle });
+    if (json.code !== 0 || !json.data?.[tencentCode]) throw new Error(json.msg || '历史K线接口未返回有效数据');
+    const stockData = json.data[tencentCode];
+    const rows = stockData[`qfq${period}`] || stockData[period] || [];
+    if (!rows.length) throw new Error('未找到该股票的历史K线数据');
+    return rows.map((item) => ({
+      date: item[0], open: numeric(item[1]), close: numeric(item[2]), high: numeric(item[3] || item[1]),
+      low: numeric(item[4] || item[1]), volume: numeric(item[5]) * 100, amount: numeric(item[8]) * 10000,
+    }));
+  } catch {
+    return getSinaKLine(code, period, count);
   }
 }
 
-/**
- * 市场概览（从指数行情组装）
- */
-export async function getRealMarketOverview() {
-  const indices = [
-    { code: 'SH000001', name: '上证指数' },
-    { code: 'SZ399001', name: '深证成指' },
-    { code: 'SZ399006', name: '创业板指' },
-    { code: 'SH000300', name: '沪深300' },
-  ];
-
-  const results = await Promise.all(indices.map(async (idx) => {
-    const q = await getRealQuote(idx.code);
-    if (!q) {
-      return { code: idx.code.replace(/^(SH|SZ)/, ''), name: idx.name, price: 0, change: 0, changePercent: 0, volume: 0, amount: 0, market: idx.code.startsWith('SH') ? 'SH' : 'SZ' };
-    }
-    return {
-      code: q.code,
-      name: q.name,
-      price: q.price,
-      change: q.change,
-      changePercent: q.changePercent,
-      volume: q.volume,
-      amount: q.amount,
-      market: q.market,
-    };
-  }));
-
+export function toStockPoolItem(quote: RealQuoteData): StockPoolItem {
   return {
-    indices: results,
-    upCount: 2156,
-    downCount: 2847,
-    flatCount: 213,
-    limitUpCount: 45,
-    limitDownCount: 12,
-    totalAmount: 856000000000,
-    marketHeat: 62,
+    code: quote.code, name: quote.name, market: quote.market,
+    fullCode: `${quote.market}${quote.code}`,
+    price: quote.price, change: quote.change, changePercent: quote.changePercent,
+    preClose: quote.preClose, todayHigh: quote.high, todayLow: quote.low, todayOpen: quote.open,
+    todayAmount: quote.amount, turnoverRate: quote.turnoverRate,
+    vwap: quote.volume > 0 ? quote.amount / quote.volume : 0,
+    updateTime: quote.updateTime, themes: [],
   };
+}
+
+interface TencentMinuteResponse {
+  data?: Record<string, {
+    data?: { data?: string[] };
+    qt?: Record<string, string[]>;
+  }>;
+}
+
+export async function getRealMinuteData(code: string): Promise<RealMinutePoint[]> {
+  const symbol = getTencentCode(code);
+  const json = await fetchExternalJson<TencentMinuteResponse>(
+    `https://ifzq.gtimg.cn/appstock/app/minute/query?code=${symbol}`,
+    { label: '腾讯分时行情' },
+  );
+  const stock = json.data?.[symbol];
+  const points = stock?.data?.data;
+  if (!points?.length) throw new Error('分时行情暂无数据，请确认股票代码和交易日期');
+  return points.map((row) => {
+    const [time, price, lots, amount] = row.trim().split(/\s+/);
+    return {
+      time: `${time.slice(0, 2)}:${time.slice(2)}`,
+      price: numeric(price),
+      volume: numeric(lots) * 100,
+      amount: numeric(amount),
+      avgPrice: numeric(amount) / Math.max(1, numeric(lots) * 100),
+    };
+  }).filter((point) => point.price > 0);
+}
+
+function decodeUnicodeName(value: string): string {
+  try {
+    return value.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+  } catch {
+    return value;
+  }
+}
+
+export async function searchRealStock(keyword: string, mainBoardOnly = true) {
+  const kw = keyword.trim();
+  if (!kw) return [];
+  const text = await fetchExternalText(`https://smartbox.gtimg.cn/s3/?v=2&q=${encodeURIComponent(kw)}&t=all`, { label: '腾讯股票搜索' }, 'gbk');
+  const match = text.match(/v_hint="([^"]*)"/);
+  if (!match?.[1]) return [];
+  const results: Array<{ code: string; name: string; market: string; fullCode: string }> = [];
+  for (const item of match[1].split('^').filter(Boolean)) {
+    const parts = item.split('~');
+    if (parts.length < 5) continue;
+    const marketCode = parts[0];
+    const market = marketCode === 'sh' ? 'SH' : marketCode === 'sz' ? 'SZ' : marketCode === 'hk' ? 'HK' : marketCode === 'us' ? 'US' : '';
+    if (!market) continue;
+    const code = parts[1];
+    const name = decodeUnicodeName(parts[2]);
+    const isMain = /^(600|601|603|605|000|001|002|003)/.test(code) && !/(?:\*?ST|退)/i.test(name);
+    if (mainBoardOnly && !isMain) continue;
+    results.push({ code, name, market, fullCode: market + code });
+    if (results.length >= 20) break;
+  }
+  return results;
+}
+
+export async function getRealMarketOverview() {
+  const definitions = [
+    { code: 'SH000001', name: '上证指数' }, { code: 'SZ399001', name: '深证成指' },
+    { code: 'SZ399006', name: '创业板指' }, { code: 'SH000300', name: '沪深300' },
+  ];
+  const indices = [];
+  for (const definition of definitions) {
+    const quote = await getRealQuote(definition.code);
+    if (!quote) throw new Error(`${definition.name}行情暂不可用`);
+    indices.push({ code: quote.code, name: quote.name, price: quote.price, change: quote.change, changePercent: quote.changePercent, volume: quote.volume, amount: quote.amount, market: quote.market });
+  }
+  return { indices };
+}
+
+export function describeRealDataError(error: unknown): string {
+  return getErrorMessage(error);
 }

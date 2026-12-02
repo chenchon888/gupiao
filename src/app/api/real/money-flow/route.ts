@@ -1,187 +1,63 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { fetchExternalJson, toTencentCode } from '@/lib/a-share';
+import { getRealQuote } from '@/lib/real-stock-api';
 
-const TENCENT_MINUTE_BASE = 'https://web.ifzq.gtimg.cn/appstock/app/minute/query';
-
-/** 获取腾讯分时数据 */
-async function fetchMinuteData(fullCode: string) {
-  const code = fullCode.toUpperCase();
-  let tencentCode = '';
-  if (code.startsWith('SH')) tencentCode = 'sh' + code.slice(2);
-  else if (code.startsWith('SZ')) tencentCode = 'sz' + code.slice(2);
-  else if (code.startsWith('HK')) tencentCode = 'hk' + code.slice(2);
-  else return null;
-
-  const url = `${TENCENT_MINUTE_BASE}?code=${tencentCode}`;
-  const res = await fetch(url);
-  const json = await res.json();
-  if (json.code !== 0 || !json.data) return null;
-  return json.data[tencentCode] || null;
+interface SinaMoneyFlow {
+  opendate: string;
+  trade: string;
+  changeratio: string;
+  turnover: string;
+  netamount: string;
+  ratioamount: string;
+  r0_net: string;
 }
 
-interface MoneyFlowItem {
-  time: string;
-  price: number;
-  volume: number; // 股
-  amount: number; // 元
-  type: 'big_buy' | 'big_sell' | 'mid_buy' | 'mid_sell' | 'small_buy' | 'small_sell';
+function number(value: string | undefined): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
-interface MoneyFlowResult {
-  stockCode: string;
-  stockName: string;
-  date: string;
-  totalAmount: number;
-  // 主力（大单）：≥100万
-  bigBuy: number;
-  bigSell: number;
-  bigNet: number;
-  // 中户：10万~100万
-  midBuy: number;
-  midSell: number;
-  midNet: number;
-  // 散户（小单）：<10万
-  smallBuy: number;
-  smallSell: number;
-  smallNet: number;
-  // 明细
-  details: MoneyFlowItem[];
-}
-
-/** 判断主力是否伪装：净流入为正但股价下跌，或净流入为负但股价上涨 */
-function detectDisguise(result: MoneyFlowResult, priceChange: number): { disguised: boolean; reason: string } {
-  if (result.bigNet > 0 && priceChange < -0.5) {
-    return { disguised: true, reason: '主力净流入但股价下跌，疑似主力对倒出货' };
-  }
-  if (result.bigNet < 0 && priceChange > 0.5) {
-    return { disguised: true, reason: '主力净流出但股价上涨，疑似主力挂大单托盘暗中减仓' };
-  }
-  if (result.bigNet > 0 && result.smallNet > 0 && priceChange < 0) {
-    return { disguised: true, reason: '主力+散户均流入但股价下跌，疑似主力利用多账户分散买入' };
-  }
-  if (result.bigNet > 0 && Math.abs(result.bigNet) > result.totalAmount * 0.3 && Math.abs(priceChange) < 0.2) {
-    return { disguised: true, reason: '主力大幅流入但股价几乎不动，疑似主力托盘掩护出货' };
-  }
-  return { disguised: false, reason: '' };
-}
-
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const fullCode = searchParams.get('code') || '';
-
-  if (!fullCode) {
-    return NextResponse.json({ success: false, error: '缺少股票代码' }, { status: 400 });
-  }
-
+export async function GET(request: NextRequest) {
+  const code = request.nextUrl.searchParams.get('code') || '';
+  if (!/^\d{6}$/.test(code)) return NextResponse.json({ success: false, error: '股票代码无效' }, { status: 400 });
   try {
-    const minuteData = await fetchMinuteData(fullCode);
-    if (!minuteData) {
-      return NextResponse.json({ success: false, error: '获取分时数据失败' }, { status: 500 });
-    }
-
-    const rawData = minuteData.data?.data || [];
-    const date = minuteData.data?.date || '';
-    const qt = minuteData.qt?.[fullCode.toLowerCase()] || [];
-    const stockName = qt[1] || '';
-
-    // 解析分时数据
-    let prevPrice = 0;
-    let firstPrice = 0;
-    let lastPrice = 0;
-    const details: MoneyFlowItem[] = [];
-    let prevCumAmount = 0;
-
-    // 获取昨收价（从分钟数据第一行推断）
-    let preClose = 0;
-
-    for (const entry of rawData) {
-      const parts = entry.split(' ');
-      if (parts.length < 4) continue;
-
-      const time = parts[0];
-      const price = parseFloat(parts[1]);
-      const volume = parseInt(parts[2]) || 0; // 股
-      const cumAmount = parseFloat(parts[3]) || 0; // 累计成交额（元）
-
-      if (firstPrice === 0) firstPrice = price;
-      lastPrice = price;
-
-      // 计算该分钟成交额
-      const minuteAmount = cumAmount - prevCumAmount;
-      prevCumAmount = cumAmount;
-
-      // 判断买卖方向：与上一分钟价格比较
-      let type: MoneyFlowItem['type'];
-      const isBuy = price >= prevPrice;
-      prevPrice = price;
-
-      // 根据成交额大小分类
-      if (minuteAmount >= 1000000) {
-        // 大单（主力）：≥100万
-        type = isBuy ? 'big_buy' : 'big_sell';
-      } else if (minuteAmount >= 100000) {
-        // 中单：10万~100万
-        type = isBuy ? 'mid_buy' : 'mid_sell';
-      } else {
-        // 小单（散户）：<10万
-        type = isBuy ? 'small_buy' : 'small_sell';
-      }
-
-      details.push({
-        time,
-        price,
-        volume,
-        amount: minuteAmount,
-        type,
-      });
-    }
-
-    // 统计资金流向
-    const result: MoneyFlowResult = {
-      stockCode: fullCode,
-      stockName,
-      date,
-      totalAmount: prevCumAmount,
-      bigBuy: 0, bigSell: 0, bigNet: 0,
-      midBuy: 0, midSell: 0, midNet: 0,
-      smallBuy: 0, smallSell: 0, smallNet: 0,
-      details: [],
-    };
-
-    for (const d of details) {
-      if (d.amount <= 0) continue;
-      if (d.type === 'big_buy') result.bigBuy += d.amount;
-      else if (d.type === 'big_sell') result.bigSell += d.amount;
-      else if (d.type === 'mid_buy') result.midBuy += d.amount;
-      else if (d.type === 'mid_sell') result.midSell += d.amount;
-      else if (d.type === 'small_buy') result.smallBuy += d.amount;
-      else if (d.type === 'small_sell') result.smallSell += d.amount;
-    }
-
-    result.bigNet = result.bigBuy - result.bigSell;
-    result.midNet = result.midBuy - result.midSell;
-    result.smallNet = result.smallBuy - result.smallSell;
-
-    // 价格涨跌幅（%）
-    const priceChange = firstPrice > 0 ? ((lastPrice - firstPrice) / firstPrice) * 100 : 0;
-
-    // 检测主力伪装
-    const disguise = detectDisguise(result, priceChange);
-
+    const [quote, rows] = await Promise.all([
+      getRealQuote(code),
+      fetchExternalJson<SinaMoneyFlow[]>(
+        `https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow.ssl_qsfx_zjlrqs?daima=${toTencentCode(code)}`,
+        { timeoutMs: 10_000, retries: 1 },
+      ),
+    ]);
+    if (!Array.isArray(rows) || rows.length === 0) throw new Error('新浪未返回该股票资金流数据');
+    const latest = rows[0];
+    const mainNet = number(latest.netamount);
+    const superLargeNet = number(latest.r0_net);
+    const history = rows.slice(0, 20).map((row) => ({
+      date: row.opendate,
+      close: number(row.trade),
+      changePercent: number(row.changeratio) * 100,
+      mainNet: number(row.netamount),
+      superLargeNet: number(row.r0_net),
+      largeNet: number(row.netamount) - number(row.r0_net),
+    }));
     return NextResponse.json({
       success: true,
       data: {
-        ...result,
-        priceChange,
-        disguise,
-        // 只返回最近60条明细（避免数据过大）
-        details: details.slice(-60),
+        code,
+        name: quote.name,
+        tradeDate: latest.opendate,
+        close: number(latest.trade),
+        changePercent: number(latest.changeratio) * 100,
+        turnoverRate: number(latest.turnover) / 100,
+        mainNet,
+        superLargeNet,
+        largeNet: mainNet - superLargeNet,
+        mainNetRatio: number(latest.ratioamount) * 100,
+        source: '新浪财经资金流向',
+        history,
       },
-    });
+    }, { headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=120' } });
   } catch (error) {
-    console.error('资金流向分析失败:', error);
-    return NextResponse.json(
-      { success: false, error: '资金流向分析失败' },
-      { status: 500 }
-    );
+    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '真实资金流获取失败' }, { status: 502 });
   }
 }

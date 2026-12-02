@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/db';
-import { generateStockPool } from '@/lib/monitor-api';
 import fs from 'fs';
 import path from 'path';
 
 const DATA_FILE = path.join(process.cwd(), '.monitor-stocks.json');
-const INIT_FLAG_FILE = path.join(process.cwd(), '.monitor-stocks-initialized');
 
 interface StockRecord {
   fullCode: string;
@@ -49,20 +47,7 @@ export async function GET() {
     });
   } catch {
     // 数据库不可用，使用文件存储
-    let stocks = loadStocks();
-    // 仅在首次初始化时填充默认股票池，用户清空后不再重新生成
-    if (stocks.length === 0 && !fs.existsSync(INIT_FLAG_FILE)) {
-      const fallbackPool = generateStockPool();
-      stocks = fallbackPool.map(s => ({
-        fullCode: s.fullCode,
-        name: s.name,
-        addedAt: new Date().toISOString(),
-        isActive: true,
-      }));
-      saveStocks(stocks);
-      // 标记已初始化
-      try { fs.writeFileSync(INIT_FLAG_FILE, '1', 'utf-8'); } catch {}
-    }
+    const stocks = loadStocks();
     return NextResponse.json({
       success: true,
       data: stocks.filter(s => s.isActive),

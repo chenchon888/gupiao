@@ -121,7 +121,7 @@ function parseEventFromText(title: string, snippet: string, publishTime?: string
   const related = extractRelatedSectors(snippet);
 
   return {
-    id: `auto-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
+    id: `auto-${crypto.randomUUID()}`,
     date,
     title: eventTitle,
     related,

@@ -20,7 +20,7 @@ const DEFAULT_EVENTS: MarketEvent[] = [
 
 // 生成唯一ID
 function genId(): string {
-  return 'evt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+  return 'evt_' + crypto.randomUUID();
 }
 
 // 从localStorage读取

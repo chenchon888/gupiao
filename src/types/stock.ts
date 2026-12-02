@@ -152,7 +152,7 @@ export interface ThemeTag {
   name: string;
 }
 
-// 股票池项
+// 股票池项（所有行情数值均来自真实接口）
 export interface StockPoolItem {
   code: string;
   name: string;
@@ -161,32 +161,19 @@ export interface StockPoolItem {
   price: number;
   change: number;
   changePercent: number;
-  preClose: number; // 昨收价
-  avgAmount5d: number; // 5日平均成交额
-  avgAmplitude5d: number; // 5日平均振幅
-  high5d: number; // 5日最高价
-  low5d: number; // 5日最低价
-  high52w: number; // 52周最高
-  low52w: number; // 52周最低
-  themes: ThemeTag[]; // 题材标签
+  preClose: number;
   todayHigh: number;
   todayLow: number;
   todayOpen: number;
   todayAmount: number;
   turnoverRate: number;
+  vwap: number;
   updateTime: string;
-  // 波段区间
-  lowBuyLower: number; // 低吸区间下沿
-  lowBuyUpper: number; // 低吸区间上沿
-  highSellLower: number; // 高抛区间下沿
-  highSellUpper: number; // 高抛区间上沿
-  // 元组形式的便捷访问
-  lowBuyZone: [number, number]; // [下沿, 上沿]
-  highSellZone: [number, number]; // [下沿, 上沿]
+  themes: ThemeTag[];
 }
 
 // 预警类型
-export type AlertType = 'low_buy' | 'oversold' | 'high_sell' | 'overbought';
+export type AlertType = 'volume_surge' | 'vwap_low' | 'vwap_high';
 
 // ====== 市场事件日历 ======
 
@@ -224,6 +211,10 @@ export interface AlertItem {
   targetRange: string; // 目标区间描述
   timestamp: number;
   timestampStr: string;
+  vwap: number;
+  deviation: number;
+  volumeMultiple: number;
+  aboveVwap: boolean;
 }
 
 // 分时数据点
@@ -232,6 +223,7 @@ export interface MinuteDataPoint {
   price: number;
   volume: number;
   avgPrice: number; // 均价
+  amount?: number;
 }
 
 // 市场状态

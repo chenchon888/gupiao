@@ -1,314 +1,83 @@
 'use client';
 
-import { Activity, Bell, Volume2, VolumeX, Play, Pause, RefreshCw, TrendingUp, ShieldCheck } from 'lucide-react';
-import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { StockPoolList } from '@/components/stock-pool-list';
+import { useState } from 'react';
+import { Activity, Bell, Pause, Play, RefreshCw, Settings2, Volume2, VolumeX } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { AlertPanel } from '@/components/alert-panel';
 import { IntradayChart } from '@/components/intraday-chart';
 import { StockHeader } from '@/components/stock-header';
+import { StockPoolList } from '@/components/stock-pool-list';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
 import { useMonitor } from '@/hooks/use-monitor';
 import { cn } from '@/lib/utils';
 import type { SearchResult } from '@/types/stock';
-import { useRouter } from 'next/navigation';
 
 export default function MonitorPage() {
   const router = useRouter();
-  const {
-    stockPool,
-    selectedStock,
-    currentPrices,
-    currentChanges,
-    alerts,
-    totalAlertCount,
-    intradayData,
-    intradayPreClose,
-    lowBuyZone,
-    highSellZone,
-    marketOpen,
-    monitoring,
-    refreshing,
-    notificationEnabled,
-    soundEnabled,
-    setSelectedStock,
-    refreshStockPool,
-    toggleMonitoring,
-    toggleNotification,
-    toggleSound,
-    addStock,
-    removeStock,
-  } = useMonitor();
+  const monitor = useMonitor();
+  const [actionError, setActionError] = useState('');
+  const { settings, updateSettings } = monitor;
 
-  const handleSelectStock = (stock: SearchResult) => {
-    // 点击搜索结果跳转到行情分析页
-    router.push(`/?code=${stock.fullCode}`);
-  };
-
-  const handleAddStock = (stock: SearchResult) => {
-    addStock(stock.code, stock.name, stock.market);
-  };
-
-  const handleRemoveStock = (fullCode: string) => {
-    removeStock(fullCode);
-  };
-
-  const handleClearAll = async () => {
+  const clearAll = async () => {
+    setActionError('');
     try {
-      await fetch('/api/monitor/stocks?fullCode=all', { method: 'DELETE' });
-      refreshStockPool();
-    } catch {}
+      const response = await fetch('/api/monitor/stocks?fullCode=all', { method: 'DELETE' });
+      const json = await response.json() as { success: boolean; error?: string };
+      if (!response.ok || !json.success) throw new Error(json.error || '清空失败');
+      await monitor.refreshStockPool();
+    } catch (reason) { setActionError(reason instanceof Error ? reason.message : '清空失败'); }
   };
 
-  return (
-    <div className="min-h-screen flex flex-col bg-background text-foreground">
-      <StockHeader onSelectStock={handleSelectStock} />
-      <div className="flex-1 flex flex-col gap-3 p-3 overflow-hidden">
-      {/* 顶部状态栏 */}
-      <Card className="shrink-0">
-        <CardContent className="p-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* 左侧：状态信息 */}
-            <div className="flex items-center gap-4 flex-wrap">
-              <div className="flex items-center gap-2">
-                <Activity className="w-5 h-5 text-blue-500" />
-                <span className="text-sm font-semibold">波段监控系统</span>
-              </div>
-
-              <div className="h-5 w-px bg-border" />
-
-              {/* 市场状态 */}
-              <div className="flex items-center gap-1.5">
-                <span className={cn('w-2 h-2 rounded-full', marketOpen ? 'bg-green-500 animate-pulse' : 'bg-gray-500')} />
-                <span className="text-xs text-muted-foreground">
-                  {marketOpen ? '交易中' : '休市'}
-                </span>
-              </div>
-
-              {/* 监控股票数 */}
-              <div className="flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-blue-500" />
-                <span className="text-xs">
-                  监控 <span className="font-semibold text-foreground">{stockPool.length}</span> 只
-                </span>
-              </div>
-
-              {/* 今日预警数 */}
-              <div className="flex items-center gap-1.5">
-                <Bell className="w-3.5 h-3.5 text-orange-500" />
-                <span className="text-xs">
-                  预警 <span className="font-semibold text-red-500">{totalAlertCount}</span> 次
-                </span>
-              </div>
-
-              {/* 上涨/下跌数 */}
-              <div className="flex items-center gap-1.5">
-                <TrendingUp className="w-3.5 h-3.5 text-red-500" />
-                <span className="text-xs">
-                  <span className="text-red-500 font-medium">
-                    {Object.values(currentChanges).filter(c => c >= 0).length}
-                  </span>
-                  <span className="text-muted-foreground mx-1">/</span>
-                  <span className="text-green-500 font-medium">
-                    {Object.values(currentChanges).filter(c => c < 0).length}
-                  </span>
-                </span>
-              </div>
-            </div>
-
-            {/* 右侧：控制按钮 */}
-            <div className="flex items-center gap-2">
-              <Badge
-                variant="outline"
-                className={cn(
-                  'gap-1 cursor-pointer select-none',
-                  monitoring ? 'bg-green-500/10 text-green-500 border-green-500/30' : 'bg-gray-500/10 text-gray-500'
-                )}
-                onClick={toggleMonitoring}
-              >
-                {monitoring ? <Play className="w-3 h-3 fill-current" /> : <Pause className="w-3 h-3 fill-current" />}
-                {monitoring ? '监控中' : '已暂停'}
-              </Badge>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleSound}
-                className="h-8 w-8"
-                title={soundEnabled ? '关闭声音' : '开启声音'}
-              >
-                {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4 text-muted-foreground" />}
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={toggleNotification}
-                className="h-8 w-8"
-                title={notificationEnabled ? '关闭通知' : '开启通知'}
-              >
-                <Bell className={cn('w-4 h-4', notificationEnabled ? 'text-orange-500' : 'text-muted-foreground')} />
-              </Button>
-
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={refreshStockPool}
-                disabled={refreshing}
-                className="h-8 w-8"
-                title="刷新股票池"
-              >
-                <RefreshCw className={cn('w-4 h-4', refreshing && 'animate-spin')} />
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* 主体内容 */}
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-3">
-        {/* 左侧：股票池 */}
-        <div className="w-full lg:w-80 xl:w-96 shrink-0 h-[300px] lg:h-full">
-          <StockPoolList
-            stocks={stockPool}
-            selectedStock={selectedStock}
-            onSelectStock={setSelectedStock}
-            onRefresh={refreshStockPool}
-            refreshing={refreshing}
-            currentPrices={currentPrices}
-            currentChanges={currentChanges}
-            onAddStock={handleAddStock}
-            onRemoveStock={(fullCode) => removeStock(fullCode)}
-            onClearAll={handleClearAll}
-          />
+  return <div className="h-full overflow-auto p-3 space-y-3">
+    <StockHeader onSelectStock={(stock: SearchResult) => router.push(`/?code=${stock.fullCode}`)} />
+    <Card><CardContent className="p-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="flex items-center gap-2"><Activity className="h-5 w-5 text-blue-500" /><span className="font-semibold">盘中 VWAP 异动监控</span></div>
+          <Badge variant="outline" className={monitor.marketOpen ? 'text-emerald-500 border-emerald-500/30' : ''}><span className={cn('mr-1.5 inline-block h-2 w-2 rounded-full', monitor.marketOpen ? 'bg-emerald-500' : 'bg-gray-500')} />{monitor.sleepReason}</Badge>
+          <span className="text-xs text-muted-foreground">监控 {monitor.stockPool.length} 只 · 信号 {monitor.totalAlertCount} 次</span>
         </div>
-
-        {/* 中间右侧区域 */}
-        <div className="flex-1 min-w-0 flex flex-col gap-3">
-          {/* 预警面板 + 股票详情 */}
-          <div className="flex-1 min-h-0 flex flex-col md:flex-row gap-3">
-            {/* 股票信息卡片 */}
-            {selectedStock && (
-              <Card className="flex-1 min-w-0 shrink-0 md:w-auto md:max-w-[320px]">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <div className="text-lg font-bold">{selectedStock.name}</div>
-                      <div className="text-sm text-muted-foreground">{selectedStock.code}</div>
-                    </div>
-                    <Badge variant="outline" className="text-xs">
-                      {selectedStock.market === 'SH' ? '沪市' : selectedStock.market === 'SZ' ? '深市' : selectedStock.market}
-                    </Badge>
-                  </div>
-
-                  <div className="mt-4">
-                    <div className={cn(
-                      'text-3xl font-bold tabular-nums',
-                      (currentChanges[selectedStock.fullCode] ?? selectedStock.changePercent) >= 0
-                        ? 'text-red-500'
-                        : 'text-green-500'
-                    )}>
-                      {(currentPrices[selectedStock.fullCode] ?? selectedStock.price).toFixed(2)}
-                    </div>
-                    <div className={cn(
-                      'text-sm mt-1',
-                      (currentChanges[selectedStock.fullCode] ?? selectedStock.changePercent) >= 0
-                        ? 'text-red-500'
-                        : 'text-green-500'
-                    )}>
-                      {(currentChanges[selectedStock.fullCode] ?? selectedStock.changePercent) >= 0 ? '+' : ''}
-                      {(currentChanges[selectedStock.fullCode] ?? selectedStock.changePercent).toFixed(2)}%
-                    </div>
-                  </div>
-
-                  {/* 波段区间 */}
-                  <div className="mt-4 space-y-2">
-                    <div className="text-xs text-muted-foreground mb-2">波段区间</div>
-                    {/* 高抛区 */}
-                    <div className="relative">
-                      <div className="h-6 bg-green-500/10 rounded border border-green-500/30 flex items-center justify-between px-2">
-                        <span className="text-[10px] text-green-500 font-medium">高抛区</span>
-                        <span className="text-[11px] text-green-500 tabular-nums">
-                          {selectedStock.highSellZone[0].toFixed(2)} - {selectedStock.highSellZone[1].toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
-                    {/* 中间缓冲 */}
-                    <div className="relative">
-                      <div className="h-5 bg-gray-500/5 rounded border border-gray-500/20 flex items-center justify-center">
-                        <span className="text-[9px] text-muted-foreground">震荡区</span>
-                      </div>
-                    </div>
-                    {/* 低吸区 */}
-                    <div className="relative">
-                      <div className="h-6 bg-yellow-500/10 rounded border border-yellow-500/30 flex items-center justify-between px-2">
-                        <span className="text-[10px] text-yellow-500 font-medium">低吸区</span>
-                        <span className="text-[11px] text-yellow-500 tabular-nums">
-                          {selectedStock.lowBuyZone[0].toFixed(2)} - {selectedStock.lowBuyZone[1].toFixed(2)}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* 关键数据 */}
-                  <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
-                    <div className="bg-muted/30 rounded p-2">
-                      <div className="text-muted-foreground text-[10px]">5日平均振幅</div>
-                      <div className="font-medium text-amber-500 tabular-nums">{selectedStock.avgAmplitude5d.toFixed(2)}%</div>
-                    </div>
-                    <div className="bg-muted/30 rounded p-2">
-                      <div className="text-muted-foreground text-[10px]">5日均成交额</div>
-                      <div className="font-medium tabular-nums">{(selectedStock.avgAmount5d / 1e8).toFixed(2)}亿</div>
-                    </div>
-                    <div className="bg-muted/30 rounded p-2">
-                      <div className="text-muted-foreground text-[10px]">52周最高</div>
-                      <div className="font-medium text-red-500 tabular-nums">{selectedStock.high52w.toFixed(2)}</div>
-                    </div>
-                    <div className="bg-muted/30 rounded p-2">
-                      <div className="text-muted-foreground text-[10px]">52周最低</div>
-                      <div className="font-medium text-green-500 tabular-nums">{selectedStock.low52w.toFixed(2)}</div>
-                    </div>
-                  </div>
-
-                  {/* 题材标签 */}
-                  <div className="mt-4">
-                    <div className="text-xs text-muted-foreground mb-2">题材概念</div>
-                    <div className="flex flex-wrap gap-1">
-                      {selectedStock.themes.map(tag => (
-                        <Badge key={tag.id} variant="secondary" className="text-[10px] font-normal">
-                          {tag.name}
-                        </Badge>
-                      ))}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {/* 预警面板 */}
-            <div className="flex-1 min-h-[200px] md:min-h-0">
-              <AlertPanel alerts={alerts} totalAlerts={totalAlertCount} />
-            </div>
-          </div>
-
-          {/* 底部：分时图 */}
-          <Card className="h-[280px] lg:h-[320px] shrink-0">
-            <CardContent className="p-0 h-full">
-              {selectedStock && intradayData.length > 0 && (
-                <IntradayChart
-                  data={intradayData}
-                  preClose={intradayPreClose}
-                  lowBuyZone={lowBuyZone}
-                  highSellZone={highSellZone}
-                  stockName={selectedStock.name}
-                  currentPrice={currentPrices[selectedStock.fullCode]}
-                />
-              )}
-            </CardContent>
-          </Card>
+        <div className="flex items-center gap-1">
+          <Button variant="outline" size="sm" onClick={monitor.toggleMonitoring}>{monitor.monitoring ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}{monitor.monitoring ? '暂停' : '启动'}</Button>
+          <Button variant="ghost" size="icon" onClick={monitor.toggleSound} title="声音提醒">{monitor.soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}</Button>
+          <Button variant="ghost" size="icon" onClick={() => void monitor.toggleNotification()} title="浏览器通知"><Bell className={cn('h-4 w-4', monitor.notificationEnabled && 'text-orange-500')} /></Button>
+          <Button variant="ghost" size="icon" onClick={() => void monitor.refreshStockPool()} disabled={monitor.refreshing} title="手动刷新真实行情"><RefreshCw className={cn('h-4 w-4', monitor.refreshing && 'animate-spin')} /></Button>
         </div>
       </div>
+    </CardContent></Card>
+
+    <Card><CardContent className="p-3">
+      <div className="flex items-center gap-2 mb-3 text-sm font-medium"><Settings2 className="h-4 w-4 text-blue-500" />信号参数与推送</div>
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-3 items-end">
+        <label className="text-xs space-y-1"><span className="text-muted-foreground">放量倍数</span><Input type="number" min="1" max="20" step="0.1" value={settings.volumeMultiple} onChange={(event) => updateSettings({ volumeMultiple: Number(event.target.value) })} className="h-8 tabular-nums" /></label>
+        <label className="text-xs space-y-1"><span className="text-muted-foreground">低吸偏离（%）</span><Input type="number" min="-20" max="-0.1" step="0.1" value={settings.lowDeviation} onChange={(event) => updateSettings({ lowDeviation: Number(event.target.value) })} className="h-8 tabular-nums" /></label>
+        <label className="text-xs space-y-1"><span className="text-muted-foreground">高抛偏离（%）</span><Input type="number" min="0.1" max="20" step="0.1" value={settings.highDeviation} onChange={(event) => updateSettings({ highDeviation: Number(event.target.value) })} className="h-8 tabular-nums" /></label>
+        <label className="flex h-8 items-center gap-2 text-xs"><input type="checkbox" className="accent-blue-500" checked={settings.requireAboveVwap} onChange={(event) => updateSettings({ requireAboveVwap: event.target.checked })} />现价高于 VWAP</label>
+        <label className="flex h-8 items-center gap-2 text-xs"><input type="checkbox" className="accent-blue-500" checked={settings.requireTwoMinutes} onChange={(event) => updateSettings({ requireTwoMinutes: event.target.checked })} />连续 2 分钟放量</label>
+        <label className="flex h-8 items-center gap-2 text-xs"><input type="checkbox" className="accent-blue-500" checked={settings.dingtalkEnabled} onChange={(event) => updateSettings({ dingtalkEnabled: event.target.checked })} />钉钉推送</label>
+        <div className="text-[11px] text-muted-foreground">服务端机器人：{monitor.dingtalkConfigured ? <span className="text-emerald-500">已配置</span> : '未连接或等待首次检测'}<br />同股同类冷却 15 分钟</div>
+      </div>
+    </CardContent></Card>
+
+    {(monitor.error || actionError) && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{actionError || monitor.error}</div>}
+
+    <div className="grid grid-cols-1 xl:grid-cols-[340px_minmax(0,1fr)] gap-3 min-h-[620px]">
+      <StockPoolList stocks={monitor.stockPool} selectedStock={monitor.selectedStock} onSelectStock={monitor.setSelectedStock} onRefresh={() => void monitor.refreshStockPool()} refreshing={monitor.refreshing} currentPrices={monitor.currentPrices} currentChanges={monitor.currentChanges} onAddStock={(stock) => monitor.addStock(stock.code, stock.name, stock.market)} onRemoveStock={monitor.removeStock} onClearAll={() => void clearAll()} />
+      <div className="grid grid-rows-[auto_minmax(300px,1fr)] gap-3 min-w-0">
+        <div className="grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)] gap-3 min-h-[260px]">
+          <Card><CardContent className="p-4">{monitor.selectedStock ? <>
+            <div className="flex justify-between"><div><div className="text-lg font-semibold">{monitor.selectedStock.name}</div><div className="text-xs text-muted-foreground">{monitor.selectedStock.fullCode}</div></div><Badge variant="outline">{monitor.selectedStock.market}</Badge></div>
+            <div className={cn('mt-4 text-3xl font-semibold tabular-nums', monitor.selectedStock.changePercent >= 0 ? 'text-red-500' : 'text-green-500')}>{monitor.selectedStock.price > 0 ? monitor.selectedStock.price.toFixed(2) : '--'}</div>
+            <div className="text-sm tabular-nums">{monitor.selectedStock.price > 0 ? `${monitor.selectedStock.changePercent >= 0 ? '+' : ''}${monitor.selectedStock.changePercent.toFixed(2)}%` : '等待交易时段真实行情'}</div>
+            <div className="grid grid-cols-2 gap-2 mt-4 text-xs"><div className="rounded bg-muted/40 p-2"><span className="text-muted-foreground">VWAP</span><div className="mt-1 font-medium tabular-nums">{monitor.selectedStock.vwap > 0 ? monitor.selectedStock.vwap.toFixed(3) : '--'}</div></div><div className="rounded bg-muted/40 p-2"><span className="text-muted-foreground">换手率</span><div className="mt-1 font-medium tabular-nums">{monitor.selectedStock.turnoverRate.toFixed(2)}%</div></div><div className="rounded bg-muted/40 p-2"><span className="text-muted-foreground">今开</span><div className="mt-1 tabular-nums">{monitor.selectedStock.todayOpen || '--'}</div></div><div className="rounded bg-muted/40 p-2"><span className="text-muted-foreground">昨收</span><div className="mt-1 tabular-nums">{monitor.selectedStock.preClose || '--'}</div></div></div>
+          </> : <div className="text-sm text-muted-foreground">请选择监控股票</div>}</CardContent></Card>
+          <AlertPanel alerts={monitor.alerts} totalAlerts={monitor.totalAlertCount} />
+        </div>
+        <Card className="min-h-[320px]"><CardContent className="h-full p-0">{monitor.selectedStock && monitor.intradayData.length > 0 ? <IntradayChart data={monitor.intradayData} preClose={monitor.intradayPreClose} lowBuyZone={monitor.lowBuyZone} highSellZone={monitor.highSellZone} stockName={monitor.selectedStock.name} currentPrice={monitor.currentPrices[monitor.selectedStock.fullCode]} /> : <div className="h-full flex items-center justify-center text-sm text-muted-foreground">{monitor.marketOpen ? '正在等待真实分时数据' : '非交易时段自动休眠，不请求分时行情'}</div>}</CardContent></Card>
+      </div>
     </div>
-    </div>
-  );
+  </div>;
 }

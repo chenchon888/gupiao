@@ -93,7 +93,7 @@ function StockApp() {
         setKlineData([]);
       }
 
-      // 基本面（模拟数据兜底，使用搜索得到的股票名称）
+      // 基本面（真实公司资料与行情估值）
       try {
         const fundRes = await fetch(`/api/stock/fundamentals?code=${encodeURIComponent(fullCode)}&name=${encodeURIComponent(stock.name)}`);
         const fundJson = await fundRes.json();

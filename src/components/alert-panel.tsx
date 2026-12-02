@@ -1,124 +1,30 @@
 'use client';
 
-import { Bell, AlertTriangle, TrendingUp, TrendingDown, ArrowDownToLine, ArrowUpFromLine } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Activity, ArrowDownToLine, ArrowUpFromLine, Bell } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import type { AlertItem, AlertType } from '@/types/stock';
 import { cn } from '@/lib/utils';
+import type { AlertItem, AlertType } from '@/types/stock';
 
-interface AlertPanelProps {
-  alerts: AlertItem[];
-  totalAlerts: number;
-}
-
-const alertConfig: Record<AlertType, { icon: React.ReactNode; color: string; bgColor: string; borderColor: string }> = {
-  low_buy: {
-    icon: <ArrowDownToLine className="w-3.5 h-3.5" />,
-    color: 'text-yellow-500',
-    bgColor: 'bg-yellow-500/10',
-    borderColor: 'border-yellow-500/30',
-  },
-  oversold: {
-    icon: <TrendingDown className="w-3.5 h-3.5" />,
-    color: 'text-red-500',
-    bgColor: 'bg-red-500/10',
-    borderColor: 'border-red-500/30',
-  },
-  high_sell: {
-    icon: <ArrowUpFromLine className="w-3.5 h-3.5" />,
-    color: 'text-green-500',
-    bgColor: 'bg-green-500/10',
-    borderColor: 'border-green-500/30',
-  },
-  overbought: {
-    icon: <TrendingUp className="w-3.5 h-3.5" />,
-    color: 'text-purple-500',
-    bgColor: 'bg-purple-500/10',
-    borderColor: 'border-purple-500/30',
-  },
+const config: Record<AlertType, { icon: typeof Activity; className: string }> = {
+  volume_surge: { icon: Activity, className: 'text-red-500 bg-red-500/10 border-red-500/30' },
+  vwap_low: { icon: ArrowDownToLine, className: 'text-amber-500 bg-amber-500/10 border-amber-500/30' },
+  vwap_high: { icon: ArrowUpFromLine, className: 'text-violet-500 bg-violet-500/10 border-violet-500/30' },
 };
 
-export function AlertPanel({ alerts, totalAlerts }: AlertPanelProps) {
-  return (
-    <Card className="overflow-hidden h-full flex flex-col">
-      <CardHeader className="pb-2 flex flex-row items-center justify-between">
-        <CardTitle className="text-base font-semibold flex items-center gap-2">
-          <Bell className="w-4 h-4 text-orange-500" />
-          实时预警
-          {totalAlerts > 0 && (
-            <Badge className="bg-red-500 hover:bg-red-600 text-white text-xs">
-              {totalAlerts}
-            </Badge>
-          )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="pt-0 flex-1 overflow-hidden flex flex-col p-0">
-        {alerts.length === 0 ? (
-          <div className="flex-1 flex flex-col items-center justify-center text-sm text-muted-foreground py-8">
-            <AlertTriangle className="w-8 h-8 mb-2 opacity-30" />
-            <p>暂无预警</p>
-            <p className="text-xs mt-1">监控中，触发条件自动提醒</p>
-          </div>
-        ) : (
-          <ScrollArea className="flex-1">
-            <div className="p-2 space-y-2">
-              {alerts.map(alert => {
-                const config = alertConfig[alert.type];
-                const isUp = alert.changePercent >= 0;
-
-                return (
-                  <div
-                    key={alert.id}
-                    className={cn(
-                      'p-2.5 rounded-lg border transition-all',
-                      config.bgColor,
-                      config.borderColor
-                    )}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className={cn('p-1 rounded', config.bgColor, config.color)}>
-                          {config.icon}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium truncate">{alert.name}</div>
-                          <div className="text-[10px] text-muted-foreground">{alert.code}</div>
-                        </div>
-                      </div>
-                      <Badge
-                        variant="outline"
-                        className={cn('text-xs shrink-0 border-transparent', config.bgColor, config.color)}
-                      >
-                        {alert.typeLabel}
-                      </Badge>
-                    </div>
-
-                    <div className="mt-2 flex items-center justify-between text-xs">
-                      <div>
-                        <span className="text-muted-foreground">现价 </span>
-                        <span className={cn('font-semibold tabular-nums', isUp ? 'text-red-500' : 'text-green-500')}>
-                          {alert.price.toFixed(2)}
-                        </span>
-                        <span className={cn('ml-1 text-[10px]', isUp ? 'text-red-500' : 'text-green-500')}>
-                          {isUp ? '+' : ''}{alert.changePercent.toFixed(2)}%
-                        </span>
-                      </div>
-                      <div className="text-[10px] text-muted-foreground">
-                        {alert.timestampStr}
-                      </div>
-                    </div>
-
-                    <div className="mt-1.5 text-[10px] text-muted-foreground">
-                      目标区间: <span className={cn('font-medium', config.color)}>{alert.targetRange}</span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </ScrollArea>
-        )}
-      </CardContent>
-    </Card>
-  );
+export function AlertPanel({ alerts, totalAlerts }: { alerts: AlertItem[]; totalAlerts: number }) {
+  return <Card className="h-full flex flex-col overflow-hidden">
+    <CardHeader className="py-3 px-4 flex flex-row items-center justify-between"><CardTitle className="text-sm flex items-center gap-2"><Bell className="h-4 w-4 text-orange-500" />真实信号记录</CardTitle><Badge variant="secondary">{totalAlerts}</Badge></CardHeader>
+    <CardContent className="p-0 flex-1 min-h-0 border-t border-border/50">
+      {alerts.length === 0 ? <div className="h-full min-h-40 flex items-center justify-center text-center text-xs text-muted-foreground p-4">满足放量、VWAP 和偏离条件后显示信号<br />同股同类 15 分钟内不重复</div> : <ScrollArea className="h-full"><div className="p-2 space-y-2">{alerts.map((alert) => {
+        const Icon = config[alert.type].icon;
+        return <div key={alert.id} className={cn('rounded-md border p-3', config[alert.type].className)}>
+          <div className="flex items-start justify-between gap-2"><div className="flex items-center gap-2"><Icon className="h-4 w-4" /><div><div className="text-sm font-medium text-foreground">{alert.name} <span className="text-[10px] font-normal text-muted-foreground">{alert.fullCode}</span></div><div className="text-xs mt-0.5">{alert.typeLabel}</div></div></div><span className="text-[10px] text-muted-foreground">{alert.timestampStr}</span></div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1 mt-2 text-[11px] tabular-nums"><span>现价 <b className="text-foreground">{alert.price.toFixed(2)}</b>（{alert.changePercent >= 0 ? '+' : ''}{alert.changePercent.toFixed(2)}%）</span><span>VWAP <b className="text-foreground">{alert.vwap.toFixed(2)}</b>（{alert.aboveVwap ? '上方' : '下方'}）</span><span>放量 {alert.volumeMultiple.toFixed(2)} 倍</span><span>偏离 {alert.deviation >= 0 ? '+' : ''}{alert.deviation.toFixed(2)}%</span></div>
+          <p className="mt-2 text-[11px] text-muted-foreground">{alert.targetRange}</p>
+        </div>;
+      })}</div></ScrollArea>}
+    </CardContent>
+  </Card>;
 }

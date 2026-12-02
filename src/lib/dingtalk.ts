@@ -1,235 +1,82 @@
-/**
- * 钉钉通知服务
- * 用于发送股票预警、交易通知等消息到钉钉群
- */
+import { createHmac } from 'node:crypto';
+import type { AlertItem } from '@/types/stock';
 
-export interface DingTalkConfig {
-  webhook: string;
-  secret?: string; // 加签密钥（可选）
-  atMobiles?: string[]; // @的手机号列表
-  isAtAll?: boolean; // 是否@所有人
-}
-
+export interface DingTalkConfig { webhook: string; secret?: string; atMobiles?: string[]; isAtAll?: boolean }
 export interface DingTalkMessage {
-  msgtype: 'text' | 'markdown' | 'link';
-  text?: {
-    content: string;
-  };
-  markdown?: {
-    title: string;
-    text: string;
-  };
-  link?: {
-    title: string;
-    text: string;
-    messageUrl: string;
-    picUrl?: string;
-  };
-  at?: {
-    atMobiles?: string[];
-    isAtAll?: boolean;
+  msgtype: 'text' | 'markdown';
+  text?: { content: string };
+  markdown?: { title: string; text: string };
+  at?: { atMobiles?: string[]; isAtAll?: boolean };
+}
+
+function serverConfig(config: Partial<DingTalkConfig> = {}): DingTalkConfig {
+  return {
+    webhook: config.webhook || process.env.DINGTALK_WEBHOOK || '',
+    secret: config.secret || process.env.DINGTALK_SECRET || '',
+    atMobiles: config.atMobiles || [],
+    isAtAll: config.isAtAll || false,
   };
 }
 
-// 默认配置（从环境变量读取，或使用默认值）
-const DEFAULT_CONFIG: DingTalkConfig = {
-  webhook: process.env.NEXT_PUBLIC_DINGTALK_WEBHOOK || 'https://oapi.dingtalk.com/robot/send?access_token=094b12a5a0a0bcad802278d15cd8315fb4d341b86952522b136c9f0b4aa12062',
-  secret: process.env.DINGTALK_SECRET || '',
-  atMobiles: [],
-  isAtAll: false,
-};
+function signedWebhook(webhook: string, secret?: string): string {
+  if (!secret) return webhook;
+  const timestamp = Date.now();
+  const sign = encodeURIComponent(createHmac('sha256', secret).update(`${timestamp}\n${secret}`).digest('base64'));
+  const url = new URL(webhook);
+  url.searchParams.set('timestamp', String(timestamp));
+  url.searchParams.set('sign', sign);
+  return url.toString();
+}
 
-/**
- * 发送钉钉消息
- */
-export async function sendDingTalkMessage(
-  message: DingTalkMessage,
-  config: Partial<DingTalkConfig> = {}
-): Promise<boolean> {
-  const finalConfig = { ...DEFAULT_CONFIG, ...config };
+export function isDingTalkConfigured(): boolean {
+  return Boolean(process.env.DINGTALK_WEBHOOK);
+}
 
+export async function sendDingTalkMessage(message: DingTalkMessage, config: Partial<DingTalkConfig> = {}): Promise<boolean> {
+  const finalConfig = serverConfig(config);
   if (!finalConfig.webhook) {
-    console.warn('[DingTalk] Webhook 未配置');
+    console.warn('[DingTalk] 未配置服务端 DINGTALK_WEBHOOK，跳过推送');
     return false;
   }
-
   try {
-    const response = await fetch(finalConfig.webhook, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(message),
+    const response = await fetch(signedWebhook(finalConfig.webhook, finalConfig.secret), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(message), cache: 'no-store', signal: AbortSignal.timeout(8000),
     });
-
-    const result = await response.json();
-
-    if (result.errcode === 0) {
-      console.log('[DingTalk] 消息发送成功');
-      return true;
-    } else {
-      console.error('[DingTalk] 消息发送失败:', result);
+    const result = await response.json() as { errcode?: number; errmsg?: string };
+    if (!response.ok || result.errcode !== 0) {
+      console.error(`[DingTalk] 推送失败: HTTP ${response.status}, ${result.errmsg || '未知错误'}`);
       return false;
     }
+    return true;
   } catch (error) {
-    console.error('[DingTalk] 发送异常:', error);
+    console.error('[DingTalk] 推送异常:', error instanceof Error ? error.message : '网络错误');
     return false;
   }
 }
 
-/**
- * 发送文本消息
- */
-export async function sendTextMessage(
-  content: string,
-  config: Partial<DingTalkConfig> = {}
-): Promise<boolean> {
-  return sendDingTalkMessage(
-    {
-      msgtype: 'text',
-      text: { content },
-      at: {
-        atMobiles: config.atMobiles || DEFAULT_CONFIG.atMobiles,
-        isAtAll: config.isAtAll || DEFAULT_CONFIG.isAtAll,
-      },
-    },
-    config
-  );
+export async function sendTextMessage(content: string, config: Partial<DingTalkConfig> = {}): Promise<boolean> {
+  return sendDingTalkMessage({ msgtype: 'text', text: { content }, at: { atMobiles: config.atMobiles, isAtAll: config.isAtAll } }, config);
 }
 
-/**
- * 发送 Markdown 消息
- */
-export async function sendMarkdownMessage(
-  title: string,
-  text: string,
-  config: Partial<DingTalkConfig> = {}
-): Promise<boolean> {
-  return sendDingTalkMessage(
-    {
-      msgtype: 'markdown',
-      markdown: { title, text },
-      at: {
-        atMobiles: config.atMobiles || DEFAULT_CONFIG.atMobiles,
-        isAtAll: config.isAtAll || DEFAULT_CONFIG.isAtAll,
-      },
-    },
-    config
-  );
+export async function sendMarkdownMessage(title: string, text: string, config: Partial<DingTalkConfig> = {}): Promise<boolean> {
+  return sendDingTalkMessage({ msgtype: 'markdown', markdown: { title, text }, at: { atMobiles: config.atMobiles, isAtAll: config.isAtAll } }, config);
 }
 
-/**
- * 发送股票预警消息
- */
-export async function sendStockAlert(
-  alertType: '低吸' | '高抛' | '超跌' | '超涨',
-  stockCode: string,
-  stockName: string,
-  currentPrice: number,
-  targetRange: string,
-  config: Partial<DingTalkConfig> = {}
-): Promise<boolean> {
-  const emoji = {
-    低吸: '🟡',
-    高抛: '🟢',
-    超跌: '🔴',
-    超涨: '🟣',
-  }[alertType];
-
-  const title = `${emoji} ${alertType}预警 - ${stockName}`;
-  const text = `### ${emoji} ${alertType}预警
-
-**股票**: ${stockName} (${stockCode})
-
-**当前价格**: ¥${currentPrice.toFixed(2)}
-
-**目标区间**: ${targetRange}
-
-**预警时间**: ${new Date().toLocaleString('zh-CN')}
-
----
-> 来自 StockAI 量化监控系统`;
-
-  return sendMarkdownMessage(title, text, config);
+export async function sendStockAlert(alert: AlertItem): Promise<boolean> {
+  const title = `${alert.typeLabel} - ${alert.name}`;
+  const text = `### ${title}\n\n**股票**：${alert.name}（${alert.fullCode}）\n\n**触发类型**：${alert.typeLabel}\n\n**现价**：¥${alert.price.toFixed(2)}\n\n**涨跌幅**：${alert.changePercent >= 0 ? '+' : ''}${alert.changePercent.toFixed(2)}%\n\n**放量倍数**：${alert.volumeMultiple > 0 ? `${alert.volumeMultiple.toFixed(2)} 倍` : '未达到放量条件'}\n\n**VWAP 偏离度**：${alert.deviation >= 0 ? '+' : ''}${alert.deviation.toFixed(2)}%\n\n**分时均价（VWAP）**：¥${alert.vwap.toFixed(2)}，现价位于${alert.aboveVwap ? '上方' : '下方'}\n\n**时间**：${alert.timestampStr}\n\n---\n> 仅为监控信号，不构成投资建议`;
+  return sendMarkdownMessage(title, text);
 }
 
-/**
- * 发送交易通知
- */
 export async function sendTradeNotification(
-  direction: 'BUY' | 'SELL',
-  stockCode: string,
-  stockName: string,
-  price: number,
-  quantity: number,
-  amount: number,
-  config: Partial<DingTalkConfig> = {}
+  direction: 'BUY' | 'SELL', stockCode: string, stockName: string, price: number,
+  quantity: number, amount: number, feeDetail: string,
 ): Promise<boolean> {
-  const emoji = direction === 'BUY' ? '📈' : '📉';
   const action = direction === 'BUY' ? '买入' : '卖出';
-
-  const title = `${emoji} ${action}成交 - ${stockName}`;
-  const text = `### ${emoji} ${action}成交通知
-
-**股票**: ${stockName} (${stockCode})
-
-**${action}价格**: ¥${price.toFixed(2)}
-
-**${action}数量**: ${quantity} 股
-
-**成交金额**: ¥${amount.toFixed(2)}
-
-**成交时间**: ${new Date().toLocaleString('zh-CN')}
-
----
-> 来自 StockAI 模拟交易系统`;
-
-  return sendMarkdownMessage(title, text, config);
+  return sendMarkdownMessage(`${action}成交 - ${stockName}`, `### 模拟${action}成交\n\n**股票**：${stockName}（${stockCode}）\n\n**成交价**：¥${price.toFixed(3)}\n\n**数量**：${quantity} 股\n\n**成交金额**：¥${amount.toFixed(2)}\n\n**费用明细**：${feeDetail}\n\n---\n> 来自 StockAI 模拟交易`);
 }
 
-/**
- * 发送策略信号通知
- */
-export async function sendStrategySignal(
-  strategyName: string,
-  stockCode: string,
-  stockName: string,
-  signal: 'BUY' | 'SELL',
-  price: number,
-  reason: string,
-  config: Partial<DingTalkConfig> = {}
-): Promise<boolean> {
-  const emoji = signal === 'BUY' ? '🟢' : '🔴';
-  const action = signal === 'BUY' ? '买入信号' : '卖出信号';
-
-  const title = `${emoji} ${strategyName} - ${action}`;
-  const text = `### ${emoji} ${strategyName} - ${action}
-
-**股票**: ${stockName} (${stockCode})
-
-**信号价格**: ¥${price.toFixed(2)}
-
-**信号原因**: ${reason}
-
-**信号时间**: ${new Date().toLocaleString('zh-CN')}
-
----
-> 来自 StockAI 策略回测系统`;
-
-  return sendMarkdownMessage(title, text, config);
-}
-
-/**
- * 发送系统通知
- */
-export async function sendSystemNotification(
-  title: string,
-  content: string,
-  config: Partial<DingTalkConfig> = {}
-): Promise<boolean> {
-  return sendMarkdownMessage(
-    `🔔 ${title}`,
-    `### 🔔 ${title}\n\n${content}\n\n---\n> 来自 StockAI 系统`,
-    config
-  );
+export async function sendDisciplineAlert(stockName: string, stockCode: string, type: string, detail: string): Promise<boolean> {
+  return sendMarkdownMessage(`${type} - ${stockName}`, `### 模拟交易纪律预警\n\n**股票**：${stockName}（${stockCode}）\n\n**触发类型**：${type}\n\n**详情**：${detail}\n\n---\n> 请按预设纪律复核持仓，不构成投资建议`);
 }
