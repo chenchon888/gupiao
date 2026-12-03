@@ -1,241 +1,142 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { calculateBreakEvenPrice, calculateFees, createDefaultAccount, getTradingReview, FEE_PRESETS, type FeeBreakdown, type FeePreset, type SimAccount, type SimPosition, type SimTrade } from '@/lib/sim-trading-core';
 
-export type FeePreset = 'low' | 'standard';
-export type DisciplineStatus = 'normal' | 'stop_loss' | 'trailing_stop';
+export { FEE_PRESETS } from '@/lib/sim-trading-core';
+export type { FeeBreakdown, FeePreset, SimAccount, SimPosition, SimTrade } from '@/lib/sim-trading-core';
 
-export interface FeeConfig { commissionRate: number; minCommission: number; stampDutyRate: number; transferFeeRate: number }
-export interface FeeBreakdown { commission: number; stampDuty: number; transferFee: number; total: number }
-export interface SimAccount { initialCash: number; cash: number; totalAssets: number; totalProfit: number; totalProfitPercent: number; realizedProfit: number; feePreset: FeePreset; dingtalkEnabled: boolean }
-export interface SimHolding {
+export interface HoldingView {
   stockCode: string; stockName: string; shares: number; availableShares: number;
   avgCost: number; currentPrice: number; marketValue: number; profit: number; profitPercent: number;
-  totalBuyFees: number; totalSellFees: number; totalFees: number; breakEvenPrice: number;
-  buyReason: string; stopLoss: number; trailingProfit: number; highestProfitPercent: number;
-  availableDate: string; disciplineStatus: DisciplineStatus; disciplineNotified: DisciplineStatus | '';
-}
-export interface SimTrade {
-  id: string; stockCode: string; stockName: string; type: 'buy' | 'sell'; price: number; shares: number;
-  amount: number; fees: FeeBreakdown; netAmount: number; timestamp: number; reason: string;
-  stopLoss?: number; trailingProfit?: number;
+  breakEvenPrice: number; stopLoss: number; trailingProfit: number; highestProfitPercent: number;
+  buyReason: string; totalBuyFees: number; totalSellFees: number; totalFees: number;
+  disciplineStatus: 'normal' | 'stop_loss' | 'trailing_profit';
 }
 
-export const FEE_PRESETS: Record<FeePreset, FeeConfig> = {
-  low: { commissionRate: 0.0000854, minCommission: 1, stampDutyRate: 0.0005, transferFeeRate: 0.00001 },
-  standard: { commissionRate: 0.00025, minCommission: 5, stampDutyRate: 0.0005, transferFeeRate: 0.00001 },
+type LegacyTrade = Omit<SimTrade, 'type' | 'code' | 'name' | 'quantity' | 'fees'> & {
+  type: 'buy' | 'sell'; stockCode: string; stockName: string; shares: number;
+  fees: FeeBreakdown & { stampDuty: number };
 };
 
-const STORAGE_KEY = 'stockai-sim-trading-v3';
-const LEGACY_KEYS = ['stockai-sim-trading-v2', 'stockai-sim-trading'];
-const initialAccount = (): SimAccount => ({ initialCash: 1_000_000, cash: 1_000_000, totalAssets: 1_000_000, totalProfit: 0, totalProfitPercent: 0, realizedProfit: 0, feePreset: 'low', dingtalkEnabled: false });
+type AccountView = SimAccount & { initialCash: number };
 
-export function calculateFees(amount: number, direction: 'buy' | 'sell', config: FeeConfig): FeeBreakdown {
-  const commission = Math.max(config.minCommission, amount * config.commissionRate);
-  const stampDuty = direction === 'sell' ? amount * config.stampDutyRate : 0;
-  const transferFee = amount * config.transferFeeRate;
-  return { commission, stampDuty, transferFee, total: commission + stampDuty + transferFee };
-}
-
-export function calculateBreakEvenPrice(avgCost: number, config: FeeConfig): number {
-  if (avgCost <= 0) return 0;
-  const proportionalCost = avgCost * (config.commissionRate + config.stampDutyRate + config.transferFeeRate);
-  const withRate = avgCost / (1 - config.commissionRate - config.stampDutyRate - config.transferFeeRate);
-  const price = proportionalCost >= config.minCommission ? withRate : (avgCost + config.minCommission) / (1 - config.stampDutyRate - config.transferFeeRate);
-  return Math.ceil(price * 100) / 100;
-}
-
-function feeText(fees: FeeBreakdown): string {
-  return `佣金 ¥${fees.commission.toFixed(2)}，印花税 ¥${fees.stampDuty.toFixed(2)}，过户费 ¥${fees.transferFee.toFixed(2)}`;
-}
-
-function shanghaiDate(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-}
-
-function nextTradingDate(): string {
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
-  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
-  const date = new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day), 12));
-  do { date.setUTCDate(date.getUTCDate() + 1); } while (date.getUTCDay() === 0 || date.getUTCDay() === 6);
-  return date.toISOString().slice(0, 10);
-}
-
-interface LegacyTrade extends Partial<SimTrade> {
-  commission?: number;
-  stampDuty?: number;
-  transferFee?: number;
-  totalFees?: number;
-  totalFee?: number;
-}
-
-function normalizeTrades(trades: LegacyTrade[]): SimTrade[] {
-  return trades.filter((trade) => trade.stockCode && trade.shares && trade.type).map((trade) => {
-    const amount = Number(trade.amount) || Number(trade.price) * Number(trade.shares);
-    const fees = trade.fees || {
-      commission: Number(trade.commission) || 0,
-      stampDuty: Number(trade.stampDuty) || 0,
-      transferFee: Number(trade.transferFee) || 0,
-      total: Number(trade.totalFees ?? trade.totalFee) || 0,
-    };
-    if (!trade.fees && fees.total === 0) fees.total = fees.commission + fees.stampDuty + fees.transferFee;
-    return {
-      id: trade.id || crypto.randomUUID(), stockCode: trade.stockCode!, stockName: trade.stockName || trade.stockCode!,
-      type: trade.type!, price: Number(trade.price) || 0, shares: Number(trade.shares), amount, fees,
-      netAmount: Number(trade.netAmount) || (trade.type === 'buy' ? amount + fees.total : amount - fees.total),
-      timestamp: Number(trade.timestamp) || Date.now(), reason: trade.reason || '旧版本迁移记录',
-      stopLoss: trade.stopLoss, trailingProfit: trade.trailingProfit,
-    };
-  });
-}
-
-async function pushNotification(payload: Record<string, unknown>) {
-  try { await fetch('/api/notify/trade', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }); }
-  catch { /* 推送失败不影响本地模拟成交和行情 */ }
+function toHolding(position: SimPosition, trades: SimTrade[], preset: FeePreset): HoldingView {
+  const related = trades.filter((trade) => trade.code === position.code);
+  const totalBuyFees = related.filter((trade) => trade.type === 'BUY').reduce((sum, trade) => sum + trade.fees.total, 0);
+  const totalSellFees = related.filter((trade) => trade.type === 'SELL').reduce((sum, trade) => sum + trade.fees.total, 0);
+  const hadProfitTarget = position.highestPrice >= position.trailingProfit;
+  return {
+    stockCode: position.fullCode, stockName: position.name, shares: position.quantity,
+    availableShares: position.availableQuantity, avgCost: position.costPrice, currentPrice: position.currentPrice,
+    marketValue: position.marketValue, profit: position.profitLoss, profitPercent: position.profitLossPercent,
+    breakEvenPrice: calculateBreakEvenPrice(position.costPrice, preset),
+    stopLoss: position.costPrice > 0 ? (position.stopLoss / position.costPrice - 1) * 100 : 0,
+    trailingProfit: position.costPrice > 0 ? (position.trailingProfit / position.costPrice - 1) * 100 : 0,
+    highestProfitPercent: position.costPrice > 0 ? (position.highestPrice / position.costPrice - 1) * 100 : 0,
+    buyReason: position.buyReason, totalBuyFees, totalSellFees, totalFees: totalBuyFees + totalSellFees,
+    disciplineStatus: position.currentPrice <= position.stopLoss ? 'stop_loss' : hadProfitTarget && position.currentPrice <= position.trailingProfit ? 'trailing_profit' : 'normal',
+  };
 }
 
 export function useSimTrading() {
-  const [account, setAccount] = useState<SimAccount>(initialAccount);
-  const [holdings, setHoldings] = useState<SimHolding[]>([]);
-  const [trades, setTrades] = useState<SimTrade[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const accountRef = useRef(account);
-  useEffect(() => { accountRef.current = account; }, [account]);
+  const [account, setAccount] = useState<SimAccount>(createDefaultAccount);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const requestSequence = useRef(0);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      try {
-        const raw = LEGACY_KEYS.reduce((found, key) => found || localStorage.getItem(key), localStorage.getItem(STORAGE_KEY));
-        if (raw) {
-          const saved = JSON.parse(raw) as { account?: Partial<SimAccount>; holdings?: Array<Partial<SimHolding>>; trades?: LegacyTrade[] };
-          const nextAccount = { ...initialAccount(), ...saved.account, feePreset: saved.account?.feePreset || 'standard' };
-          const config = FEE_PRESETS[nextAccount.feePreset];
-          setAccount(nextAccount);
-          setHoldings((saved.holdings || []).filter((item) => item.stockCode && item.shares).map((item) => {
-            const avgCost = Number(item.avgCost) || 0;
-            return {
-              stockCode: item.stockCode!, stockName: item.stockName || item.stockCode!, shares: Number(item.shares) || 0,
-              availableShares: Number(item.availableShares) || 0, avgCost, currentPrice: Number(item.currentPrice) || avgCost,
-              marketValue: 0, profit: 0, profitPercent: 0, totalBuyFees: Number(item.totalBuyFees) || 0,
-              totalSellFees: Number(item.totalSellFees) || 0, totalFees: Number(item.totalFees) || 0,
-              breakEvenPrice: calculateBreakEvenPrice(avgCost, config), buyReason: item.buyReason || '旧版本迁移记录',
-              stopLoss: Number(item.stopLoss) || -5, trailingProfit: Number(item.trailingProfit) || 8,
-              highestProfitPercent: Number(item.highestProfitPercent) || 0, availableDate: item.availableShares === 0 && (!item.availableDate || item.availableDate <= shanghaiDate()) ? nextTradingDate() : item.availableDate || nextTradingDate(), disciplineStatus: 'normal', disciplineNotified: '',
-            };
-          }));
-          setTrades(normalizeTrades(saved.trades || []));
-        }
-      } catch { /* 损坏的本地数据不阻止重新开户 */ }
-      setLoaded(true);
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  useEffect(() => {
-    if (loaded) localStorage.setItem(STORAGE_KEY, JSON.stringify({ account, holdings, trades }));
-  }, [account, holdings, trades, loaded]);
-
-  const getRealQuote = useCallback(async (code: string) => {
-    const response = await fetch(`/api/stock/quote?code=${encodeURIComponent(code)}`, { cache: 'no-store' });
-    const json = await response.json() as { success: boolean; data?: { price: number; name: string }; error?: string };
-    if (!response.ok || !json.success || !json.data) throw new Error(json.error || '真实行情获取失败');
+  const applyResponse = useCallback(async (response: Response): Promise<SimAccount> => {
+    const json = await response.json() as { success: boolean; data?: SimAccount; warnings?: string[]; error?: string };
+    if (!response.ok || !json.success || !json.data) throw new Error(json.error || '模拟账户服务请求失败');
+    setAccount(json.data); setWarnings(json.warnings || []); setError('');
     return json.data;
   }, []);
 
-  const refreshPrices = useCallback(async () => {
-    if (!holdings.length) return;
+  const send = useCallback(async (body: Record<string, unknown>) => {
+    const sequence = ++requestSequence.current;
     setLoading(true);
-    const config = FEE_PRESETS[accountRef.current.feePreset];
-    const notifications: SimHolding[] = [];
     try {
-      const next = await Promise.all(holdings.map(async (holding) => {
-        const quote = await getRealQuote(holding.stockCode);
-        const availableShares = shanghaiDate() >= holding.availableDate ? holding.shares : holding.availableShares;
-        const marketValue = quote.price * holding.shares;
-        const cost = holding.avgCost * holding.shares;
-        const profit = marketValue - cost;
-        const profitPercent = cost > 0 ? profit / cost * 100 : 0;
-        const highestProfitPercent = Math.max(holding.highestProfitPercent, profitPercent);
-        const disciplineStatus: DisciplineStatus = profitPercent <= holding.stopLoss ? 'stop_loss' : highestProfitPercent >= holding.trailingProfit && profitPercent < holding.trailingProfit ? 'trailing_stop' : 'normal';
-        const updated: SimHolding = { ...holding, availableShares, currentPrice: quote.price, stockName: quote.name || holding.stockName, marketValue, profit, profitPercent, highestProfitPercent, disciplineStatus, breakEvenPrice: calculateBreakEvenPrice(holding.avgCost, config) };
-        if (disciplineStatus !== 'normal' && holding.disciplineNotified !== disciplineStatus) {
-          updated.disciplineNotified = disciplineStatus;
-          notifications.push(updated);
+      const response = await fetch('/api/sim-trading', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store',
+      });
+      return await applyResponse(response);
+    } catch (reason) {
+      if (sequence === requestSequence.current) setError(reason instanceof Error ? reason.message : '模拟账户服务请求失败');
+      throw reason;
+    } finally { if (sequence === requestSequence.current) setLoading(false); }
+  }, [applyResponse]);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await fetch('/api/sim-trading', { cache: 'no-store' });
+      const serverAccount = await applyResponse(response);
+      const migrated = window.localStorage.getItem('stockai-sim-trading-server-migrated');
+      if (!migrated && serverAccount.revision === 0 && !serverAccount.trades.length && !serverAccount.positions.length) {
+        const legacy = window.localStorage.getItem('stockai-sim-trading-v3') || window.localStorage.getItem('stockai-sim-trading-v2') || window.localStorage.getItem('stockai-sim-trading-v1');
+        if (legacy) {
+          try {
+            await send({ action: 'import', account: JSON.parse(legacy) as unknown });
+          } catch { /* 旧备份迁移失败不覆盖服务端账户，页面保留错误提示 */ }
         }
-        if (disciplineStatus === 'normal') updated.disciplineNotified = '';
-        return updated;
-      }));
-      setHoldings(next);
-      const marketValue = next.reduce((sum, item) => sum + item.marketValue, 0);
-      setAccount((previous) => {
-        const totalAssets = previous.cash + marketValue;
-        return { ...previous, totalAssets, totalProfit: totalAssets - previous.initialCash, totalProfitPercent: (totalAssets - previous.initialCash) / previous.initialCash * 100 };
-      });
-      if (accountRef.current.dingtalkEnabled) notifications.forEach((holding) => {
-        void pushNotification({ kind: 'discipline', stockCode: holding.stockCode, stockName: holding.stockName, type: holding.disciplineStatus === 'stop_loss' ? '止损线触发' : '移动止盈回撤触发', detail: `现价 ${holding.currentPrice.toFixed(2)}，收益率 ${holding.profitPercent.toFixed(2)}%，止损 ${holding.stopLoss}%，移动止盈 ${holding.trailingProfit}%` });
-      });
-    } finally { setLoading(false); }
-  }, [getRealQuote, holdings]);
+      }
+      window.localStorage.setItem('stockai-sim-trading-server-migrated', '1');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : '无法连接服务端模拟账户'); }
+    finally { setLoading(false); }
+  }, [applyResponse, send]);
 
-  const buyStock = useCallback(async (stockCode: string, stockName: string, shares: number, reason: string, stopLoss = -5, trailingProfit = 8) => {
-    if (!reason.trim()) return { success: false, error: '买入理由为必填项' };
-    if (!Number.isInteger(shares) || shares <= 0 || shares % 100 !== 0) return { success: false, error: '买入数量必须为 100 股的整数倍' };
-    if (stopLoss >= 0 || trailingProfit <= 0) return { success: false, error: '止损线须小于 0，移动止盈线须大于 0' };
-    try {
-      const quote = await getRealQuote(stockCode);
-      const price = quote.price;
-      const amount = price * shares;
-      const config = FEE_PRESETS[accountRef.current.feePreset];
-      const fees = calculateFees(amount, 'buy', config);
-      const total = amount + fees.total;
-      if (total > accountRef.current.cash) return { success: false, error: `含费需 ¥${total.toFixed(2)}，可用资金不足` };
-      const now = Date.now();
-      setAccount((previous) => ({ ...previous, cash: previous.cash - total }));
-      setHoldings((previous) => {
-        const existing = previous.find((item) => item.stockCode === stockCode);
-        if (!existing) return [...previous, { stockCode, stockName: quote.name || stockName, shares, availableShares: 0, avgCost: total / shares, currentPrice: price, marketValue: amount, profit: -fees.total, profitPercent: -fees.total / total * 100, totalBuyFees: fees.total, totalSellFees: 0, totalFees: fees.total, breakEvenPrice: calculateBreakEvenPrice(total / shares, config), buyReason: reason.trim(), stopLoss, trailingProfit, highestProfitPercent: 0, availableDate: nextTradingDate(), disciplineStatus: 'normal', disciplineNotified: '' }];
-        const sharesAfter = existing.shares + shares;
-        const costAfter = existing.avgCost * existing.shares + total;
-        return previous.map((item) => item.stockCode === stockCode ? { ...item, shares: sharesAfter, avgCost: costAfter / sharesAfter, currentPrice: price, marketValue: price * sharesAfter, totalBuyFees: item.totalBuyFees + fees.total, totalFees: item.totalFees + fees.total, breakEvenPrice: calculateBreakEvenPrice(costAfter / sharesAfter, config), buyReason: reason.trim(), stopLoss, trailingProfit, availableDate: nextTradingDate(), disciplineStatus: 'normal', disciplineNotified: '' } : item);
-      });
-      setTrades((previous) => [{ id: crypto.randomUUID(), stockCode, stockName: quote.name || stockName, type: 'buy', price, shares, amount, fees, netAmount: total, timestamp: now, reason: reason.trim(), stopLoss, trailingProfit }, ...previous]);
-      if (accountRef.current.dingtalkEnabled) void pushNotification({ kind: 'trade', direction: 'BUY', stockCode, stockName, price, shares, amount, feeDetail: feeText(fees) });
-      return { success: true };
-    } catch (error) { return { success: false, error: error instanceof Error ? error.message : '买入失败' }; }
-  }, [getRealQuote]);
+  useEffect(() => { void load(); }, [load]);
 
-  const sellStock = useCallback(async (stockCode: string, shares: number) => {
-    const holding = holdings.find((item) => item.stockCode === stockCode);
-    if (!holding) return { success: false, error: '未找到持仓' };
-    if (!Number.isInteger(shares) || shares <= 0 || shares % 100 !== 0) return { success: false, error: '卖出数量必须为 100 股的整数倍' };
-    if (shares > holding.availableShares) return { success: false, error: `T+1 可卖数量仅 ${holding.availableShares} 股` };
+  const holdings = useMemo(() => account.positions.map((position) => toHolding(position, account.trades, account.feePreset)), [account]);
+  const trades = useMemo<LegacyTrade[]>(() => account.trades.map((trade) => ({
+    ...trade, type: trade.type === 'BUY' ? 'buy' : 'sell', stockCode: trade.code, stockName: trade.name,
+    shares: trade.quantity, fees: { ...trade.fees, stampDuty: trade.fees.stampTax },
+  })), [account.trades]);
+  const accountView = useMemo<AccountView>(() => ({ ...account, initialCash: account.initialCapital }), [account]);
+  const review = useMemo(() => getTradingReview(account), [account]);
+
+  const buyStock = useCallback(async (fullCode: string, _name: string, quantity: number, reason: string, stopLoss = -5, trailingProfit = 8) => {
+    void _name;
     try {
-      const quote = await getRealQuote(stockCode);
-      const price = quote.price;
-      const amount = price * shares;
-      const config = FEE_PRESETS[accountRef.current.feePreset];
-      const fees = calculateFees(amount, 'sell', config);
-      const netAmount = amount - fees.total;
-      const costRemoved = holding.avgCost * shares;
-      const realized = netAmount - costRemoved;
-      setAccount((previous) => ({ ...previous, cash: previous.cash + netAmount, realizedProfit: previous.realizedProfit + realized }));
-      setHoldings((previous): SimHolding[] => previous.map((item): SimHolding => {
-        if (item.stockCode !== stockCode) return item;
-        return { ...item, shares: item.shares - shares, availableShares: item.availableShares - shares, marketValue: price * (item.shares - shares), totalSellFees: item.totalSellFees + fees.total, totalFees: item.totalFees + fees.total, disciplineStatus: 'normal', disciplineNotified: '' };
-      }).filter((item) => item.shares > 0));
-      setTrades((previous) => [{ id: crypto.randomUUID(), stockCode, stockName: holding.stockName, type: 'sell', price, shares, amount, fees, netAmount, timestamp: Date.now(), reason: '手动卖出' }, ...previous]);
-      if (accountRef.current.dingtalkEnabled) void pushNotification({ kind: 'trade', direction: 'SELL', stockCode, stockName: holding.stockName, price, shares, amount, feeDetail: feeText(fees) });
-      return { success: true };
-    } catch (error) { return { success: false, error: error instanceof Error ? error.message : '卖出失败' }; }
-  }, [getRealQuote, holdings]);
+      await send({ action: 'buy', fullCode, quantity, reason, stopLoss: Math.abs(stopLoss), trailingProfit });
+      return { success: true as const };
+    } catch (reasonValue) { return { success: false as const, error: reasonValue instanceof Error ? reasonValue.message : '买入失败' }; }
+  }, [send]);
+
+  const sellStock = useCallback(async (fullCode: string, quantity: number) => {
+    try { await send({ action: 'sell', fullCode, quantity }); return { success: true as const }; }
+    catch (reason) { return { success: false as const, error: reason instanceof Error ? reason.message : '卖出失败' }; }
+  }, [send]);
 
   const setFeePreset = useCallback((feePreset: FeePreset) => {
     setAccount((previous) => ({ ...previous, feePreset }));
-    setHoldings((previous) => previous.map((item) => ({ ...item, breakEvenPrice: calculateBreakEvenPrice(item.avgCost, FEE_PRESETS[feePreset]) })));
-  }, []);
-  const setDingtalkEnabled = useCallback((enabled: boolean) => setAccount((previous) => ({ ...previous, dingtalkEnabled: enabled })), []);
-  const resetAccount = useCallback(() => { const fresh = initialAccount(); setAccount(fresh); setHoldings([]); setTrades([]); localStorage.removeItem(STORAGE_KEY); LEGACY_KEYS.forEach((key) => localStorage.removeItem(key)); }, []);
+    void send({ action: 'settings', feePreset }).catch(() => undefined);
+  }, [send]);
+  const setDingtalkEnabled = useCallback((dingtalkEnabled: boolean) => {
+    setAccount((previous) => ({ ...previous, dingtalkEnabled }));
+    void send({ action: 'settings', dingtalkEnabled }).catch(() => undefined);
+  }, [send]);
 
-  return { account, holdings, trades, loading, loaded, buyStock, sellStock, refreshPrices, getRealQuote, setFeePreset, setDingtalkEnabled, resetAccount };
+  const exportBackup = useCallback(() => {
+    const blob = new Blob([JSON.stringify(account, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a'); link.href = url;
+    link.download = `stockai-sim-trading-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click(); URL.revokeObjectURL(url);
+  }, [account]);
+
+  const importBackup = useCallback(async (file: File) => {
+    const parsed = JSON.parse(await file.text()) as unknown;
+    await send({ action: 'import', account: parsed });
+  }, [send]);
+
+  return {
+    account: accountView, holdings, trades, loading, error, warnings, review,
+    buyStock, sellStock, setFeePreset, setDingtalkEnabled,
+    refreshPrices: async () => { await send({ action: 'refresh' }); },
+    resetAccount: () => { if (window.confirm('确定清空服务端账户、持仓和全部成交记录？此操作不可撤销。')) void send({ action: 'reset' }).catch(() => undefined); },
+    exportBackup, importBackup, reload: load,
+    calculateFees: (amount: number, type: 'buy' | 'sell') => calculateFees(amount, type === 'buy' ? 'BUY' : 'SELL', account.feePreset),
+  };
 }

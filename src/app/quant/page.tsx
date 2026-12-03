@@ -86,7 +86,7 @@ export default function QuantPage() {
         </label>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2">
         {QUANT_STRATEGIES.map((item) => (
           <button key={item.key} onClick={() => selectStrategy(item.key)} className={cn('text-left rounded-lg border p-3 transition-colors', strategy === item.key ? 'border-blue-500 bg-blue-500/10' : 'border-border bg-card hover:bg-accent/50')}>
             <div className="flex items-center justify-between gap-2">
@@ -121,7 +121,7 @@ export default function QuantPage() {
               {loading ? '正在获取并复核真实行情' : '开始全市场扫描'}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setParamsByStrategy((previous) => ({ ...previous, [strategy]: { ...definition.params } }))}>恢复默认参数</Button>
-            {loading && <span className="text-xs text-muted-foreground">历史策略需逐只获取日 K，请求已按 350ms 节流并带超时重试。</span>}
+            {loading && <span className="text-xs text-muted-foreground">历史策略按成交额最多复核前 40 只；日 K 盘中缓存 5 分钟，盘后缓存至次日开盘。</span>}
           </div>
         </CardContent>
       </Card>
@@ -133,7 +133,7 @@ export default function QuantPage() {
         <CardHeader className="py-3 px-4 border-b border-border/50">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle className="text-sm">筛选结果 {result ? <Badge variant="secondary">{result.stocks.length} 只</Badge> : null}</CardTitle>
-            {result && <span className="text-xs text-muted-foreground">扫描 {result.scanned} 只，进入深度复核 {result.candidates} 只</span>}
+            {result && <span className="text-xs text-muted-foreground">扫描 {result.scanned} 只，快照初筛 {result.candidates} 只</span>}
           </div>
         </CardHeader>
         <CardContent className="p-0">

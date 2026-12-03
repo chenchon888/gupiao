@@ -68,8 +68,8 @@ export async function POST(request: NextRequest) {
         }
       }
     } catch (importError) {
-      console.warn('Web search 不可用，使用示例数据:', importError);
-      newEvents = generateSampleEvents();
+      console.warn('Web search 不可用，本次不生成替代事件:', importError);
+      newEvents = [];
     }
 
     if (newEvents.length > 0) {
@@ -168,17 +168,3 @@ function extractStockNames(text: string): string[] {
   return [...new Set(stocks)];
 }
 
-function generateSampleEvents(): MarketEvent[] {
-  const now = new Date();
-  const month = now.getMonth() + 1;
-  const day = now.getDate();
-  
-  return [
-    {
-      id: `sample-${Date.now()}-1`,
-      date: `${month}月${Math.min(day + 1, 28)}日`,
-      title: '示例事件 - 请手动编辑或删除',
-      related: [{ sector: '待更新', stocks: ['待更新'] }],
-    },
-  ];
-}

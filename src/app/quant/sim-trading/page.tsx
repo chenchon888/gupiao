@@ -1,18 +1,18 @@
 'use client';
 
 import { useState } from 'react';
-import { AlertTriangle, ArrowDown, ArrowUp, Loader2, RefreshCw, RotateCcw, Search, ShieldAlert, Wallet } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, BarChart3, Download, Loader2, RefreshCw, RotateCcw, Search, ShieldAlert, Upload, Wallet } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { FEE_PRESETS, useSimTrading, type FeeBreakdown, type FeePreset } from '@/hooks/use-sim-trading';
+import { FEE_PRESETS, useSimTrading, type FeeBreakdown } from '@/hooks/use-sim-trading';
 import { cn } from '@/lib/utils';
 import type { SearchResult } from '@/types/stock';
 
 function money(value: number) { return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`; }
-function FeeDetail({ fees }: { fees: FeeBreakdown }) { return <div className="text-[11px] leading-5 text-muted-foreground"><div>佣金 {money(fees.commission)}</div><div>印花税 {money(fees.stampDuty)} · 过户费 {money(fees.transferFee)}</div><div className="text-foreground">合计 {money(fees.total)}</div></div>; }
+function FeeDetail({ fees }: { fees: FeeBreakdown }) { return <div className="text-[11px] leading-5 text-muted-foreground"><div>佣金 {money(fees.commission)}</div><div>印花税 {money(fees.stampTax)} · 过户费 {money(fees.transferFee)}</div><div className="text-foreground">合计 {money(fees.total)}</div></div>; }
 
 export default function SimTradingPage() {
   const trading = useSimTrading();
@@ -30,6 +30,12 @@ export default function SimTradingPage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const config = FEE_PRESETS[account.feePreset];
+  const importFile = async (file?: File) => {
+    if (!file) return;
+    setError(''); setMessage('');
+    try { await trading.importBackup(file); setMessage('服务端账户已从 JSON 备份恢复'); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : '备份导入失败'); }
+  };
   const marketValue = holdings.reduce((sum, item) => sum + item.marketValue, 0);
   const totalAssets = account.cash + marketValue;
   const totalProfit = totalAssets - account.initialCash;
@@ -64,20 +70,28 @@ export default function SimTradingPage() {
   };
 
   return <div className="h-full overflow-auto p-3 space-y-3">
-    <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-lg font-semibold flex items-center gap-2"><Wallet className="h-5 w-5 text-blue-500" />A 股真实成本模拟交易</h1><p className="text-xs text-muted-foreground mt-1">真实行情成交 · T+1 · 整手交易 · 费用精算 · 止损与移动止盈</p></div><div className="flex gap-2"><Button variant="outline" size="sm" onClick={() => void refresh()} disabled={trading.loading || !holdings.length}>{trading.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}刷新真实持仓</Button><Button variant="ghost" size="sm" onClick={trading.resetAccount}><RotateCcw className="h-4 w-4" />重置账户</Button></div></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-lg font-semibold flex items-center gap-2"><Wallet className="h-5 w-5 text-blue-500" />A 股真实成本模拟交易</h1><p className="text-xs text-muted-foreground mt-1">真实行情成交 · T+1 · 整手交易 · 费用精算 · 止损与移动止盈</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={trading.exportBackup}><Download className="h-4 w-4" />导出备份</Button><Button variant="outline" size="sm" onClick={() => document.getElementById('sim-backup-input')?.click()}><Upload className="h-4 w-4" />导入恢复</Button><input id="sim-backup-input" type="file" accept="application/json,.json" className="hidden" onChange={(event) => { void importFile(event.target.files?.[0]); event.target.value = ''; }} /><Button variant="outline" size="sm" onClick={() => void refresh()} disabled={trading.loading || !holdings.length}>{trading.loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}刷新真实持仓</Button><Button variant="ghost" size="sm" onClick={trading.resetAccount}><RotateCcw className="h-4 w-4" />重置账户</Button></div></div>
 
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
       {[['总资产', money(totalAssets), ''], ['可用资金', money(account.cash), ''], ['持仓市值', money(marketValue), ''], ['累计收益', `${totalProfit >= 0 ? '+' : ''}${money(totalProfit)}（${(totalProfit / account.initialCash * 100).toFixed(2)}%）`, totalProfit >= 0 ? 'text-red-500' : 'text-green-500']].map(([label, value, color]) => <Card key={label}><CardContent className="p-4"><div className="text-xs text-muted-foreground">{label}</div><div className={cn('mt-2 text-xl font-semibold tabular-nums', color)}>{value}</div></CardContent></Card>)}
     </div>
 
+    <Card><CardHeader className="py-3 px-4 border-b border-border/50"><CardTitle className="text-sm flex items-center gap-2"><BarChart3 className="h-4 w-4 text-blue-500" />纪律复盘统计</CardTitle></CardHeader><CardContent className="grid grid-cols-2 md:grid-cols-4 gap-4 p-4">{[
+      ['总成交笔数', `${trading.review.totalTrades} 笔`, `其中已平仓 ${trading.review.closedTrades} 笔`],
+      ['平仓胜率', `${trading.review.winRate.toFixed(1)}%`, '仅统计含已实现盈亏的卖出'],
+      ['盈亏比', Number.isFinite(trading.review.profitLossRatio) ? trading.review.profitLossRatio.toFixed(2) : trading.review.profitLossRatio > 0 ? '∞' : '--', '总盈利 / 总亏损绝对值'],
+      ['累计手续费', money(trading.review.totalFees), '佣金、印花税与过户费合计'],
+    ].map(([label, value, hint]) => <div key={label}><div className="text-xs text-muted-foreground">{label}</div><div className="mt-1 text-xl font-semibold tabular-nums">{value}</div><div className="mt-1 text-[11px] text-muted-foreground">{hint}</div></div>)}</CardContent></Card>
+
     <Card><CardContent className="p-3 flex flex-wrap items-center gap-x-6 gap-y-3">
-      <div className="flex items-center gap-2 text-sm"><span className="text-muted-foreground">费率方案</span><Button size="sm" variant={account.feePreset === 'low' ? 'default' : 'outline'} onClick={() => trading.setFeePreset('low' as FeePreset)}>万 0.854 · 最低 1 元</Button><Button size="sm" variant={account.feePreset === 'standard' ? 'default' : 'outline'} onClick={() => trading.setFeePreset('standard' as FeePreset)}>万 2.5 · 最低 5 元</Button></div>
-      <div className="text-xs text-muted-foreground">卖出印花税 0.05% · 买卖双边过户费 0.001% · 当前最低佣金 {money(config.minCommission)}</div>
+      <div className="flex items-center gap-2 text-sm"><span className="text-muted-foreground">费率方案</span><Button size="sm" variant={account.feePreset === 'low' ? 'default' : 'outline'} onClick={() => trading.setFeePreset('low')}>万 0.854 · 最低 1 元</Button><Button size="sm" variant={account.feePreset === 'standard' ? 'default' : 'outline'} onClick={() => trading.setFeePreset('standard')}>万 2.5 · 最低 5 元</Button><Button size="sm" variant={account.feePreset === 'etf' ? 'default' : 'outline'} onClick={() => trading.setFeePreset('etf')}>场内 ETF · 万 0.6 · 最低 0.2 元</Button></div>
+      <div className="text-xs text-muted-foreground">{account.feePreset === 'etf' ? 'ETF 免印花税、免过户费' : '股票卖出印花税 0.05% · 买卖双边过户费 0.001%'} · 当前最低佣金 {money(config.minCommission)}</div>
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" className="accent-blue-500" checked={account.dingtalkEnabled} onChange={(event) => trading.setDingtalkEnabled(event.target.checked)} />成交与纪律预警同步钉钉</label>
     </CardContent></Card>
 
     {disciplineHoldings.length > 0 && <div className="space-y-2">{disciplineHoldings.map((holding) => <div key={holding.stockCode} role="alert" className={cn('rounded-md border-2 p-4 flex items-start gap-3', holding.disciplineStatus === 'stop_loss' ? 'border-green-500 bg-green-500/10 text-green-500' : 'border-amber-500 bg-amber-500/10 text-amber-500')}><ShieldAlert className="h-5 w-5 shrink-0" /><div><div className="font-semibold">{holding.stockName}（{holding.stockCode}）{holding.disciplineStatus === 'stop_loss' ? '触及止损线' : '移动止盈回撤提醒'}</div><div className="text-sm mt-1">当前收益率 {holding.profitPercent.toFixed(2)}%，止损线 {holding.stopLoss}%，移动止盈线 +{holding.trailingProfit}%，最高浮盈 {holding.highestProfitPercent.toFixed(2)}%。请按买入纪律复核。</div></div></div>)}</div>}
-    {error && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
+    {(error || trading.error) && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error || trading.error}</div>}
+    {trading.warnings.length > 0 && <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-500">{trading.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
     {message && <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-500">{message}</div>}
 
     <div className="grid grid-cols-1 2xl:grid-cols-[minmax(0,1fr)_360px] gap-3">
@@ -89,11 +103,11 @@ export default function SimTradingPage() {
 
       <Card className="h-fit 2xl:sticky 2xl:top-3"><CardHeader className="py-3 px-4"><CardTitle className="text-sm">交易面板</CardTitle></CardHeader><CardContent className="p-4 space-y-3">
         <div className="grid grid-cols-2 gap-2"><Button variant={direction === 'buy' ? 'default' : 'outline'} onClick={() => setDirection('buy')}>买入</Button><Button variant={direction === 'sell' ? 'default' : 'outline'} onClick={() => setDirection('sell')}>卖出</Button></div>
-        <div className="relative"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={query} onChange={(event) => void search(event.target.value)} placeholder="搜索主板代码或名称" className="pl-8" />{results.length > 0 && <div className="absolute z-30 top-full left-0 right-0 mt-1 max-h-52 overflow-auto rounded-md border bg-popover shadow-lg">{results.map((stock) => <button key={stock.fullCode} className="w-full p-2 text-left text-xs hover:bg-accent" onClick={() => { setCode(stock.fullCode); setName(stock.name); setQuery(''); setResults([]); }}>{stock.name} <span className="text-muted-foreground">{stock.fullCode}</span></button>)}</div>}</div>
+        <div className="relative"><Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" /><Input value={query} onChange={(event) => void search(event.target.value)} placeholder="搜索主板股票或场内 ETF" className="pl-8" />{results.length > 0 && <div className="absolute z-30 top-full left-0 right-0 mt-1 max-h-52 overflow-auto rounded-md border bg-popover shadow-lg">{results.map((stock) => <button key={stock.fullCode} className="w-full p-2 text-left text-xs hover:bg-accent" onClick={() => { setCode(stock.fullCode); setName(stock.name); setQuery(''); setResults([]); }}>{stock.name} <span className="text-muted-foreground">{stock.fullCode}</span></button>)}</div>}</div>
         <div className="grid grid-cols-2 gap-2"><label className="text-xs space-y-1"><span className="text-muted-foreground">股票代码</span><Input value={code} onChange={(event) => setCode(event.target.value)} placeholder="SH600519" /></label><label className="text-xs space-y-1"><span className="text-muted-foreground">名称</span><Input value={name} onChange={(event) => setName(event.target.value)} /></label></div>
         <label className="block text-xs space-y-1"><span className="text-muted-foreground">数量（100 股整数倍）</span><Input type="number" min="100" step="100" value={shares} onChange={(event) => setShares(Number(event.target.value))} className="tabular-nums" /></label>
         {direction === 'buy' && <><label className="block text-xs space-y-1"><span>买入理由 <b className="text-destructive">必填</b></span><Textarea value={reason} onChange={(event) => setReason(event.target.value)} placeholder="例如：尾盘放量站稳 VWAP，止损与仓位计划明确" className="min-h-20" /></label><div className="grid grid-cols-2 gap-2"><label className="text-xs space-y-1"><span className="text-muted-foreground">止损线（%）</span><Input type="number" max="-0.1" step="0.5" value={stopLoss} onChange={(event) => setStopLoss(Number(event.target.value))} /></label><label className="text-xs space-y-1"><span className="text-muted-foreground">移动止盈线（%）</span><Input type="number" min="0.1" step="0.5" value={trailingProfit} onChange={(event) => setTrailingProfit(Number(event.target.value))} /></label></div></>}
-        <div className="rounded-md bg-muted/40 p-3 text-[11px] text-muted-foreground space-y-1"><p>佣金 {account.feePreset === 'low' ? '万 0.854，最低 1 元' : '万 2.5，最低 5 元'}；卖出印花税 0.05%；双边过户费 0.001%。</p><p>买入当日可卖为 0，下一交易日自动转为可卖。移动止盈在浮盈曾达到设定线后，回落跌破该线时提醒。</p></div>
+        <div className="rounded-md bg-muted/40 p-3 text-[11px] text-muted-foreground space-y-1"><p>佣金 {account.feePreset === 'low' ? '万 0.854，最低 1 元' : account.feePreset === 'standard' ? '万 2.5，最低 5 元' : 'ETF 万 0.6，最低 0.2 元'}；{account.feePreset === 'etf' ? '免印花税与过户费' : '股票卖出印花税 0.05%，双边过户费 0.001%'}。</p><p>买入当日可卖为 0，下一交易日自动转为可卖。移动止盈在浮盈曾达到设定线后，回落跌破该线时提醒。</p></div>
         <Button className="w-full" disabled={submitting || !code || (direction === 'buy' && !reason.trim())} onClick={() => void submit()}>{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : direction === 'buy' ? <ArrowUp className="h-4 w-4" /> : <ArrowDown className="h-4 w-4" />}{submitting ? '正在获取真实行情并成交' : `确认${direction === 'buy' ? '买入' : '卖出'}`}</Button>
         <div className="flex items-start gap-2 text-[11px] text-muted-foreground"><AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />模拟交易不构成投资建议；真实行情接口失败时不会按假价格成交。</div>
       </CardContent></Card>

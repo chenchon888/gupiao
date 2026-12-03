@@ -1,10 +1,13 @@
 import { createServer } from 'http';
 import { parse } from 'url';
 import next from 'next';
+import { loadEnvConfig } from '@next/env';
+import { startMonitorScheduler } from '@/lib/monitor-scheduler';
 
-const dev = process.env.COZE_PROJECT_ENV !== 'PROD';
-const hostname = process.env.HOSTNAME || 'localhost';
-const port = parseInt(process.env.PORT || '5000', 10);
+const dev = process.env.COZE_PROJECT_ENV ? process.env.COZE_PROJECT_ENV !== 'PROD' : process.env.NODE_ENV !== 'production';
+loadEnvConfig(process.cwd(), dev);
+const hostname = process.env.HOSTNAME || '0.0.0.0';
+const port = parseInt(process.env.DEPLOY_RUN_PORT || process.env.PORT || '3000', 10);
 
 // Create Next.js app
 const app = next({ dev, hostname, port });
@@ -25,11 +28,10 @@ app.prepare().then(() => {
     console.error(err);
     process.exit(1);
   });
-  server.listen(port, () => {
-    console.log(
-      `> Server listening at http://${hostname}:${port} as ${
-        dev ? 'development' : process.env.COZE_PROJECT_ENV
-      }`,
-    );
+  server.listen(port, hostname, () => {
+    console.log(`> Server listening at http://${hostname}:${port} as ${dev ? 'development' : process.env.COZE_PROJECT_ENV}`);
+    void startMonitorScheduler().catch((error: unknown) => {
+      console.error('[Monitor] 服务端调度器启动失败', error);
+    });
   });
 });

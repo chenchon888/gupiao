@@ -213,7 +213,8 @@ export async function searchRealStock(keyword: string, mainBoardOnly = true) {
     const code = parts[1];
     const name = decodeUnicodeName(parts[2]);
     const isMain = /^(600|601|603|605|000|001|002|003)/.test(code) && !/(?:\*?ST|退)/i.test(name);
-    if (mainBoardOnly && !isMain) continue;
+    const isEtf = /^(51|15|58)\d{4}$/.test(code);
+    if (mainBoardOnly && !isMain && !isEtf) continue;
     results.push({ code, name, market, fullCode: market + code });
     if (results.length >= 20) break;
   }

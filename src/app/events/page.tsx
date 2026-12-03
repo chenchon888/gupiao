@@ -6,17 +6,8 @@ import { Calendar, Plus, Edit3, Trash2, X, Megaphone, TrendingUp, AlertTriangle,
 
 const STORAGE_KEY = 'stockai_events';
 
-// 默认示例数据
-const DEFAULT_EVENTS: MarketEvent[] = [
-  { id: 'aug-01-01', date: '8月1日', title: '50%进口铜关税生效', related: [{ sector: '铜矿开采', stocks: ['紫金矿业', '江西铜业', '铜陵有色'] }] },
-  { id: 'aug-01-02', date: '8月1日', title: '军事设施建设条例执行', related: [{ sector: '国防军工', stocks: ['中航成飞', '中国船舶', '中航沈飞'] }] },
-  { id: 'aug-01-03', date: '8月1日', title: '22届Chinajoy上海举办', related: [{ sector: 'IP经济', stocks: ['远望谷', '游族网络', '奥飞娱乐'] }] },
-  { id: 'aug-03-01', date: '8月3日', title: '"欧佩克+"议增产', related: [{ sector: '石油开采', stocks: ['中国石油', '中国海油', '中国石化'] }] },
-  { id: 'aug-04-01', date: '8月4日', title: '第10届亚太催化大会举办', related: [{ sector: '循环经济', stocks: ['格林美', '铜陵有色', '楚江新材'] }] },
-  { id: 'aug-05-01', date: '8月5日', title: 'IEEE电路研讨会举办', related: [{ sector: '半导体制造', stocks: ['中芯国际', '海光信息', '寒武纪'] }] },
-  { id: 'aug-05-02', date: '8月5日', title: '电子封装技术会议举办', related: [{ sector: '半导体封装', stocks: ['工业富联', '中兴通讯', '紫光股份'] }] },
-  { id: 'aug-05-03', date: '8月5日', title: '大疆发扫地机器人', related: [{ sector: '机器人', stocks: ['全志科技', '富家股份', '大叶科技'] }] },
-];
+// 无实时数据时保持为空，不使用写死的示例事件。
+const DEFAULT_EVENTS: MarketEvent[] = [];
 
 // 生成唯一ID
 function genId(): string {
@@ -121,12 +112,11 @@ export default function EventsPage() {
     setShowForm(true);
   }, []);
 
-  // 重置到默认
   const handleReset = useCallback(() => {
-    if (!confirm('重置将清空所有自定义事件，恢复默认示例数据，确定？')) return;
-    setEvents(DEFAULT_EVENTS);
-    saveEvents(DEFAULT_EVENTS);
-    showToast('已重置为默认数据 🔄');
+    if (!confirm('确定清空全部本地事件？')) return;
+    setEvents([]);
+    saveEvents([]);
+    showToast('本地事件已清空');
   }, [showToast]);
 
   // 按日期分组
@@ -176,7 +166,7 @@ export default function EventsPage() {
           <button
             onClick={handleReset}
             className="flex items-center gap-1 px-3 py-1.5 text-sm bg-slate-800 hover:bg-slate-700 rounded-md transition-colors text-gray-400"
-            title="重置为默认数据"
+            title="清空本地事件"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             重置

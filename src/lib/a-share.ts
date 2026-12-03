@@ -16,6 +16,15 @@ export function isTradableMainBoard(code: string, name: string): boolean {
   return isMainBoardCode(code) && !/(?:\*?ST|退)/i.test(name.replace(/\s/g, ''));
 }
 
+export function isEtfCode(code: string): boolean {
+  const normalized = code.replace(/^(SH|SZ|sh|sz)/, '');
+  return /^(?:51|15|58)\d{4}$/.test(normalized);
+}
+
+export function isMonitoredSecurity(code: string): boolean {
+  return isMainBoardCode(code) || isEtfCode(code);
+}
+
 export function isListedOverOneYear(listingDate?: string | null, now = new Date()): boolean {
   if (!listingDate) return false;
   const listedAt = new Date(`${listingDate.slice(0, 10)}T00:00:00+08:00`);

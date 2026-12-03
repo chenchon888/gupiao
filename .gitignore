@@ -117,6 +117,9 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 # Runtime data
+.sim-trading.json
+.monitor-state.json
+.market-events.json
 pids
 *.pid
 *.seed

@@ -32,6 +32,24 @@ export function isDingTalkConfigured(): boolean {
   return Boolean(process.env.DINGTALK_WEBHOOK);
 }
 
+export function getDingTalkStatus() {
+  return {
+    configured: isDingTalkConfigured(),
+    webhookConfigured: Boolean(process.env.DINGTALK_WEBHOOK?.trim()),
+    secretConfigured: Boolean(process.env.DINGTALK_SECRET?.trim()),
+    keywordConfigured: Boolean(process.env.DINGTALK_KEYWORD?.trim()),
+  };
+}
+
+function withKeyword(message: DingTalkMessage): DingTalkMessage {
+  const keyword = process.env.DINGTALK_KEYWORD?.trim();
+  if (!keyword) return message;
+  const existing = `${message.text?.content || ''}${message.markdown?.title || ''}${message.markdown?.text || ''}`;
+  if (existing.includes(keyword)) return message;
+  if (message.msgtype === 'text') return { ...message, text: { content: `${keyword}\n${message.text?.content || ''}` } };
+  return { ...message, markdown: { title: message.markdown?.title || keyword, text: `${keyword}\n\n${message.markdown?.text || ''}` } };
+}
+
 export async function sendDingTalkMessage(message: DingTalkMessage, config: Partial<DingTalkConfig> = {}): Promise<boolean> {
   const finalConfig = serverConfig(config);
   if (!finalConfig.webhook) {
@@ -41,7 +59,7 @@ export async function sendDingTalkMessage(message: DingTalkMessage, config: Part
   try {
     const response = await fetch(signedWebhook(finalConfig.webhook, finalConfig.secret), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(message), cache: 'no-store', signal: AbortSignal.timeout(8000),
+      body: JSON.stringify(withKeyword(message)), cache: 'no-store', signal: AbortSignal.timeout(8000),
     });
     const result = await response.json() as { errcode?: number; errmsg?: string };
     if (!response.ok || result.errcode !== 0) {

@@ -1,321 +1,84 @@
-# StockAI 本地化部署指南
+# StockAI Windows 本地部署与局域网挂机
 
-## 架构概览
+StockAI 使用同一个 Node.js 进程提供网页、API 和服务端常驻监控。监控股票池、监控状态与模拟账户直接写入项目根目录 JSON 文件，本地运行不需要安装 PostgreSQL。
 
-```
-┌─────────────────────────────────────────────────────────┐
-│  你的电脑 (本地部署)                                       │
-│                                                         │
-│  ┌──────────────┐    ┌──────────────┐    ┌───────────┐  │
-│  │  Next.js 前端 │◄──►│  API 中间层   │◄──►│ PostgreSQL│  │
-│  │  (浏览器访问) │    │  (Next.js)   │    │  (数据库)  │  │
-│  └──────────────┘    └──────────────┘    └───────────┘  │
-│         ▲                    ▲                            │
-│         │                    │                            │
-│  ┌──────────────┐    ┌──────────────┐                    │
-│  │  数据采集服务  │───►│  腾讯财经API  │                    │
-│  │  (定时任务)   │    │  (实时行情)   │                    │
-│  └──────────────┘    └──────────────┘                    │
-└─────────────────────────────────────────────────────────┘
-```
+## 1. 准备运行环境
 
-## 一、环境准备
+1. 安装 Node.js 20 或更高版本，安装时勾选加入 PATH。
+2. 打开“命令提示符”，执行：
+   ```bat
+   node -v
+   corepack enable
+   corepack prepare pnpm@9.0.0 --activate
+   pnpm -v
+   ```
+3. 将完整项目文件夹复制到挂机电脑，路径建议不要包含特殊字符。不要只复制 `.next` 或 `dist`。
 
-### 1. 安装 PostgreSQL
+## 2. 配置钉钉（可选）
 
-**Windows:**
-1. 下载 PostgreSQL: https://www.postgresql.org/download/windows/
-2. 安装时设置密码（建议 `postgres123`）
-3. 默认端口 5432
+1. 将根目录 `.env.example` 复制一份并命名为 `.env.local`。
+2. 用记事本填写 `DINGTALK_WEBHOOK`；机器人开启加签时填写 `DINGTALK_SECRET`，开启关键词时填写 `DINGTALK_KEYWORD`。
+3. 不要给这些变量添加 `NEXT_PUBLIC_` 前缀，也不要把 `.env.local` 发给他人。
+4. 修改后需要重启服务。启动后在“通知设置”页确认三项加载状态并发送真实测试消息。
 
-**macOS:**
-```bash
-brew install postgresql
-brew services start postgresql
-```
+不配置钉钉不影响网页和模拟交易，但服务端不会伪造推送成功结果。
 
-**Linux (Ubuntu/Debian):**
-```bash
-sudo apt install postgresql postgresql-contrib
-sudo systemctl start postgresql
-```
+## 3. 构建与启动
 
-### 2. 创建数据库
+### 普通启动（推荐首次使用）
 
-```bash
-# 连接 PostgreSQL
-psql -U postgres
+1. 双击 `scripts/build-win.bat`，等待显示构建完成。依赖安装或真实构建失败时窗口会保留错误，不要跳过。
+2. 双击 `scripts/start-win.bat`。
+3. 本机访问 `http://localhost:3000`。
+4. 默认端口是 3000。需要修改时在启动前执行 `set PORT=3001`，或在系统环境变量中配置 PORT。
 
-# 创建数据库
-CREATE DATABASE stockdb;
+### 后台静默启动
 
-# 退出
-\q
-```
+构建成功后双击 `scripts/start-hidden.vbs`。脚本不会显示命令行窗口，运行日志写入项目根目录 `stockai-server.log`。
 
-### 3. 初始化表结构
+不要重复运行多个启动脚本。若需要重启，先在任务管理器结束该项目对应的 `node.exe`，再启动一次。服务端监控自身也有 `globalThis` 单例保护，但多个 Node 进程仍属于不同进程，不能互相去重。
 
-```bash
-# 导入 schema
-psql -U postgres -d stockdb -f scripts/init-db.sql
-```
+## 4. 手机和其他电脑访问
 
-### 4. 配置环境变量
+1. 确保设备与挂机电脑连接同一局域网。
+2. 在挂机电脑执行 `ipconfig`，找到当前网卡的 IPv4 地址，例如 `192.168.1.50`。
+3. 手机访问 `http://192.168.1.50:3000`。
+4. 如果本机能打开而手机不能打开，在 Windows“高级安全防火墙”中为 TCP 3000 添加入站允许规则，网络配置文件选择“专用网络”。不要把服务暴露到不受信任的公共网络。
+5. 服务监听 `0.0.0.0`，不要改成 `localhost`，否则其他设备无法连接。
 
-在项目根目录创建 `.env.local` 文件：
+## 5. 常驻监控与数据文件
 
-```bash
-# 数据库连接
-DATABASE_URL=postgresql://postgres:postgres123@localhost:5432/stockdb
+- 服务启动后自动启动单例调度器，交易时段每分钟读取 `.monitor-stocks.json`；09:30–09:35 开盘杂波、午休和非交易时段不扫描。
+- `/monitor` 页面只读取服务端状态、历史和保存配置。关闭全部网页后，服务端仍继续扫描并按配置直接推送钉钉。
+- 手动刷新按钮会请求一次服务端真实扫描；浏览器不再每分钟触发行情计算。
+- 模拟账户、持仓、费用、成交和纪律配置统一保存到 `.sim-trading.json`，多设备访问同一地址时读写同一份数据。
+- `.monitor-state.json` 保存监控配置、最近 200 条预警和同股同类信号冷却时间。
 
-# 数据采集配置
-COLLECT_INTERVAL=5000
-STOCK_CODES=SH600519,SZ000858,SZ300750,SZ002594,SH601318,SH600036,SZ000001,SH601012,SH600900,SH601888
+建议定期备份以下文件；模拟交易页也可以直接导出或导入账户 JSON：
 
-# 交易账户
-INITIAL_CAPITAL=1000000
+```text
+.monitor-stocks.json
+.monitor-state.json
+.sim-trading.json
+.env.local
 ```
 
-## 二、启动服务
+升级项目前先停止服务并备份。恢复 `.sim-trading.json` 前建议再导出一次当前账户，避免覆盖新成交。
 
-### 1. 安装依赖
+## 6. Linux / macOS
 
 ```bash
 pnpm install
+pnpm build
+PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production pnpm start
 ```
 
-### 2. 启动数据采集服务（终端1）
+沙箱部署继续优先读取自动注入的 `DEPLOY_RUN_PORT`；本地未注入时读取 `PORT`，默认 3000。
 
-```bash
-pnpm tsx scripts/collector.ts
-```
+## 7. 常见问题
 
-输出示例：
-```
-=== Stock Data Collector ===
-Database: postgresql://postgres:postgres123@localhost:5432/stockdb
-Interval: 5000ms
-Stocks: 10 codes
-Press Ctrl+C to stop
-
-[09:30:05] Saved 10 quotes
-[09:30:10] Saved 10 quotes
-[09:30:15] Saved 10 quotes
-```
-
-### 3. 启动 Web 服务（终端2）
-
-```bash
-pnpm dev
-```
-
-访问 http://localhost:3000
-
-## 三、数据说明
-
-### 表结构
-
-| 表名 | 说明 | 数据量预估 |
-|------|------|-----------|
-| `realtime_quotes` | 实时行情快照 | 每只股票每5秒1条，10只股票每天约17万条 |
-| `kline_daily` | 日K线历史 | 每只股票每天1条 |
-| `positions` | 持仓记录 | 按交易次数 |
-| `trades` | 交易流水 | 按交易次数 |
-| `account` | 账户信息 | 1条 |
-
-### 数据保留策略
-
-默认保留30天数据，可修改 `scripts/collector.ts` 中的清理逻辑：
-
-```typescript
-// 清理30天前的实时行情数据
-await client.query(`
-  DELETE FROM realtime_quotes
-  WHERE created_at < NOW() - INTERVAL '30 days'
-`);
-```
-
-## 四、常用操作
-
-### 查看最新行情
-
-```sql
-SELECT DISTINCT ON (stock_code)
-  stock_code, stock_name, price, change_pct, volume, created_at
-FROM realtime_quotes
-ORDER BY stock_code, created_at DESC;
-```
-
-### 查看某只股票今日行情走势
-
-```sql
-SELECT price, change_pct, volume, created_at
-FROM realtime_quotes
-WHERE stock_code = '600519'
-  AND DATE(created_at) = CURRENT_DATE
-ORDER BY created_at;
-```
-
-### 导出CSV
-
-```bash
-psql -U postgres -d stockdb -c "
-  COPY (
-    SELECT * FROM realtime_quotes
-    WHERE DATE(created_at) = CURRENT_DATE
-  ) TO '/tmp/quotes_today.csv' WITH CSV HEADER;
-"
-```
-
-### 添加新股票到监控列表
-
-```sql
-INSERT INTO watchlist (stock_code, stock_name, market)
-VALUES ('601398', '工商银行', 'SH');
-```
-
-## 五、前端切换数据源
-
-在 `src/lib/stock-api.ts` 中，将 `getStockQuote` 等函数改为调用数据库 API：
-
-```typescript
-// 原来：使用模拟数据
-export async function getStockQuote(code: string): Promise<StockQuote> {
-  return generateMockQuote(code);
-}
-
-// 改为：使用数据库数据
-export async function getStockQuote(code: string): Promise<StockQuote> {
-  const res = await fetch(`/api/db/quote?code=${code}`);
-  const data = await res.json();
-  return data.data;
-}
-```
-
-## 六、性能优化建议
-
-### 1. 数据分区（大数据量）
-
-```sql
--- 按月分区实时行情表
-CREATE TABLE realtime_quotes_2026_07 PARTITION OF realtime_quotes
-  FOR VALUES FROM ('2026-07-01') TO ('2026-08-01');
-```
-
-### 2. 索引优化
-
-已创建的索引：
-- `idx_realtime_quotes_code_time` - 按股票+时间查询
-- `idx_kline_daily_code_period` - 按股票+周期查询
-- `idx_trades_time` - 按交易时间查询
-
-### 3. 连接池配置
-
-```typescript
-const pool = new Pool({
-  connectionString: DATABASE_URL,
-  max: 20,           // 最大连接数
-  idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 2000,
-});
-```
-
-## 七、故障排查
-
-### 问题1: 数据库连接失败
-
-```bash
-# 检查 PostgreSQL 是否运行
-# Windows: 服务管理器查看 postgresql-x64-xx
-# macOS: brew services list
-# Linux: systemctl status postgresql
-```
-
-### 问题2: 数据采集无输出
-
-```bash
-# 检查网络是否能访问腾讯接口
-curl -I https://qt.gtimg.cn/q=sh600519
-
-# 检查 DATABASE_URL 是否正确
-psql $DATABASE_URL -c "SELECT 1"
-```
-
-### 问题3: 前端显示无数据
-
-```bash
-# 检查数据库是否有数据
-psql -U postgres -d stockdb -c "SELECT COUNT(*) FROM realtime_quotes;"
-
-# 检查 API 是否正常
-curl http://localhost:3000/api/db/quote?code=SH600519
-```
-
-## 八、定时任务（可选）
-
-### Windows 任务计划程序
-
-1. 打开「任务计划程序」
-2. 创建基本任务
-3. 触发器：每天 9:15（开盘前）
-4. 操作：启动程序
-   - 程序: `node`
-   - 参数: `scripts/collector.ts`
-   - 起始于: 项目目录
-
-### Linux/macOS crontab
-
-```bash
-# 编辑 crontab
-crontab -e
-
-# 添加：每天 9:15 启动采集
-15 9 * * 1-5 cd /path/to/stockai && pnpm tsx scripts/collector.ts >> logs/collector.log 2>&1
-```
-
-## 九、数据备份
-
-```bash
-# 备份整个数据库
-pg_dump -U postgres stockdb > backup_$(date +%Y%m%d).sql
-
-# 恢复
-psql -U postgres -d stockdb < backup_20260721.sql
-```
-
-## 十、扩展功能
-
-### 1. 添加更多数据源
-
-可以接入：
-- 新浪财经 API
-- 东方财富 API
-- Tushare（需要注册）
-- AKShare（Python）
-
-### 2. 量化回测
-
-使用数据库中的历史数据进行回测：
-
-```sql
--- 获取某股票近1年日K线
-SELECT trade_date, open, high, low, close, volume
-FROM kline_daily
-WHERE stock_code = '600519'
-  AND trade_date >= CURRENT_DATE - INTERVAL '1 year'
-ORDER BY trade_date;
-```
-
-### 3. 实时监控告警
-
-```typescript
-// 在 collector.ts 中添加告警逻辑
-if (quote.changePct > 5) {
-  console.log(`⚠️ ${quote.name} 涨幅超过 5%: ${quote.changePct}%`);
-  // 可以发送邮件、微信通知等
-}
-```
-
----
-
-**技术支持**: 如有问题，检查 `logs/` 目录下的日志文件。
+- **页面能开但没有行情**：检查挂机电脑能否访问腾讯、新浪公开行情服务。外部请求失败会明确报错，不会回退到模拟价格。
+- **钉钉提示关键词或签名错误**：核对 `.env.local` 三项配置并重启，再到通知页发送真实测试。
+- **手机数据不同步**：确认手机访问的是同一个电脑 IP 和端口，而不是另一台设备或旧部署。
+- **模拟账户文件损坏**：服务会明确报读取错误。停止服务后，用模拟交易页此前导出的 JSON 恢复，不要手改成交数字。
+- **重复钉钉预警**：检查是否启动了多个 StockAI Node 进程，并确保所有设备只访问同一实例。

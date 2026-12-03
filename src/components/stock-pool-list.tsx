@@ -49,7 +49,7 @@ export function StockPoolList({ stocks, selectedStock, onSelectStock, onRefresh,
       </CardHeader>
       <div className="px-3 pb-2 relative">
         <Search className="absolute left-5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-        <Input value={query} onChange={(event) => void search(event.target.value)} placeholder="搜索主板股票并添加" className="h-8 pl-7 text-xs" />
+        <Input value={query} onChange={(event) => void search(event.target.value)} placeholder="搜索主板股票或 51/15/58 ETF" className="h-8 pl-7 text-xs" />
         {searching && <span className="absolute right-5 top-2 text-[10px] text-muted-foreground">搜索中</span>}
         {results.length > 0 && <div className="absolute z-50 top-full left-3 right-3 mt-1 max-h-52 overflow-auto rounded-md border bg-popover shadow-lg">{results.map((stock) => <button key={stock.fullCode} className="w-full flex items-center justify-between p-2 text-xs hover:bg-accent" onClick={() => { void Promise.resolve(onAddStock?.(stock)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '添加失败')); setQuery(''); setResults([]); }}><span>{stock.name}<span className="ml-2 text-muted-foreground">{stock.code}</span></span><Plus className="h-3.5 w-3.5" /></button>)}</div>}
         {error && <p className="mt-1 text-[11px] text-destructive">{error}</p>}

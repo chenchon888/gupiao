@@ -81,11 +81,11 @@ export function FundamentalsPanel({ data, loading }: FundamentalsPanelProps) {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
             <div>
               <div className="text-muted-foreground text-xs mb-1">市盈率(PE)</div>
-              <div className="font-medium text-lg tabular-nums">{data.pe.toFixed(2)}</div>
+              <div className="font-medium text-lg tabular-nums">{data.pe > 0 ? data.pe.toFixed(2) : '-'}</div>
             </div>
             <div>
               <div className="text-muted-foreground text-xs mb-1">市净率(PB)</div>
-              <div className="font-medium text-lg tabular-nums">{data.pb.toFixed(2)}</div>
+              <div className="font-medium text-lg tabular-nums">{data.pb > 0 ? data.pb.toFixed(2) : '-'}</div>
             </div>
             <div>
               <div className="text-muted-foreground text-xs mb-1">总市值</div>
@@ -99,6 +99,7 @@ export function FundamentalsPanel({ data, loading }: FundamentalsPanelProps) {
         </div>
 
         {/* 财务数据 */}
+        {(!data.financial || data.financial.length === 0) && <div className="rounded-md border border-border/60 bg-muted/20 p-3 text-xs text-muted-foreground">当前公开接口未提供可核验的营收、净利润、ROE 等财务报表数据，因此此处不展示，也不使用估算值补齐。</div>}
         {data.financial && data.financial.length > 0 && (
           <div>
             <h3 className="text-sm font-medium mb-3 text-muted-foreground">财务数据</h3>

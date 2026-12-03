@@ -1,7 +1,7 @@
 import { getRealKLine } from '@/lib/real-stock-api';
 import { enrichVolumeRatios, fetchMainBoardSnapshots, filterListedOverOneYear, type MainBoardSnapshot } from '@/lib/market-snapshot';
 
-export type QuantStrategyKey = 'dawn' | 'tail_sniper' | 'first_yin' | 'ma_breakout';
+export type QuantStrategyKey = 'dawn' | 'tail_sniper' | 'first_yin' | 'ma_breakout' | 'early_rise';
 export type QuantParams = Record<string, number>;
 
 export interface QuantParamDef { key: string; label: string; unit?: string; min: number; max: number; step: number }
@@ -31,6 +31,11 @@ export const QUANT_STRATEGIES: QuantStrategyDef[] = [
     paramDefs: [param('lookbackDays', '涨停回看天数', 2, 10, 1, '日'), param('shrinkRatio', '换手缩量比例', 0.1, 1.5, 0.05, '倍'), param('capMax', '最大总市值', 10, 1000, 5, '亿')],
   },
   {
+    key: 'early_rise', name: '早盘半路起爆', timeHint: '交易日 09:40–10:00 用', description: '低价适中市值、涨幅 3%–6%、放量换手并站上 VWAP',
+    params: { priceMin: 3, priceMax: 8, capMin: 30, capMax: 150, changeMin: 3, changeMax: 6, turnoverMin: 2, volumeRatioMin: 2 },
+    paramDefs: [param('priceMin', '最低股价', 0, 100, 0.1, '元'), param('priceMax', '最高股价', 0, 200, 0.1, '元'), param('capMin', '最小总市值', 0, 1000, 1, '亿'), param('capMax', '最大总市值', 1, 2000, 1, '亿'), param('changeMin', '最小涨幅', -20, 20, 0.1, '%'), param('changeMax', '最大涨幅', -20, 20, 0.1, '%'), param('turnoverMin', '最小换手率', 0, 50, 0.1, '%'), param('volumeRatioMin', '最小量比', 0, 20, 0.1)],
+  },
+  {
     key: 'ma_breakout', name: '均线黏合起爆', timeHint: '14:45 尾盘或盘后用', description: 'MA5/MA10 上穿 MA20，MACD 同步金叉',
     params: { priceMin: 3, priceMax: 10, capMin: 30, capMax: 100, turnoverMin: 3, turnoverMax: 8, volumeRatioMin: 1.8, amplitudeMax: 25 },
     paramDefs: [param('priceMin', '最低股价', 0, 100, 0.1, '元'), param('priceMax', '最高股价', 0, 200, 0.1, '元'), param('capMin', '最小总市值', 0, 1000, 1, '亿'), param('capMax', '最大总市值', 1, 2000, 1, '亿'), param('turnoverMin', '最小换手率', 0, 50, 0.1, '%'), param('turnoverMax', '最大换手率', 0, 80, 0.1, '%'), param('volumeRatioMin', '最小量比', 0, 20, 0.1), param('amplitudeMax', '30日最大振幅', 5, 100, 1, '%')],
@@ -40,6 +45,15 @@ export const QUANT_STRATEGIES: QuantStrategyDef[] = [
 interface DailyRow { date: string; open: number; close: number; high: number; low: number; volume: number; changePercent: number }
 
 const dailyCache = new Map<string, { expires: number; rows: DailyRow[] }>();
+function dailyCacheExpiry(): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }).formatToParts(new Date());
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  const minutes = Number(values.hour) * 60 + Number(values.minute);
+  if (!['Sat', 'Sun'].includes(values.weekday) && minutes >= 9 * 60 + 30 && minutes < 15 * 60) return Date.now() + 5 * 60_000;
+  let nextOpen = Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day), 1, 30);
+  while (nextOpen <= Date.now() || [0, 6].includes(new Date(nextOpen).getUTCDay())) nextOpen += 86_400_000;
+  return nextOpen;
+}
 async function fetchDailyRows(code: string): Promise<DailyRow[]> {
   const cached = dailyCache.get(code);
   if (cached && cached.expires > Date.now()) return cached.rows;
@@ -54,7 +68,7 @@ async function fetchDailyRows(code: string): Promise<DailyRow[]> {
     volume: row.volume,
     changePercent: index > 0 && kline[index - 1].close > 0 ? (row.close / kline[index - 1].close - 1) * 100 : 0,
   }));
-  dailyCache.set(code, { rows, expires: Date.now() + 5 * 60_000 });
+  dailyCache.set(code, { rows, expires: dailyCacheExpiry() });
   return rows;
 }
 
@@ -115,20 +129,24 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
     candidates = snapshots.filter((s) => between(s.changePercent, p.changeMin, p.changeMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax) && between(s.floatMarketCap / 1e8, p.floatCapMin, p.floatCapMax) && s.amount >= p.amountMin * 1e8 && s.volume > 0 && s.price > s.amount / s.volume);
   } else if (strategy === 'first_yin') {
     candidates = snapshots.filter((s) => s.marketCap < p.capMax * 1e8 && s.price < s.open && s.changePercent < 9.5);
+  } else if (strategy === 'early_rise') {
+    const base = snapshots.filter((s) => between(s.price, p.priceMin, p.priceMax) && between(s.marketCap / 1e8, p.capMin, p.capMax) && between(s.changePercent, p.changeMin, p.changeMax) && s.turnoverRate > p.turnoverMin && s.volume > 0 && s.price > s.amount / s.volume);
+    candidates = (await enrichVolumeRatios(base)).filter((s) => s.volumeRatio > p.volumeRatioMin);
   } else {
     const base = snapshots.filter((s) => between(s.price, p.priceMin, p.priceMax) && between(s.marketCap / 1e8, p.capMin, p.capMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax));
     candidates = (await enrichVolumeRatios(base)).filter((s) => s.volumeRatio > p.volumeRatioMin);
   }
 
-  if (strategy === 'dawn' || strategy === 'tail_sniper') {
-    const enriched = strategy === 'tail_sniper' ? await enrichVolumeRatios(candidates) : candidates;
+  if (strategy === 'dawn' || strategy === 'tail_sniper' || strategy === 'early_rise') {
+    const enriched = strategy === 'dawn' ? candidates : await enrichVolumeRatios(candidates);
     const listed = await filterListedOverOneYear(enriched);
     return { stocks: listed.map(toItem).sort((a, b) => b.amount - a.amount), scanned: snapshots.length, candidates: candidates.length, updateTime: new Date().toISOString(), errors: [] };
   }
 
   const stocks: MainBoardSnapshot[] = [];
   const errors: string[] = [];
-  await mapConcurrent(candidates, async (stock) => {
+  const historicalCandidates = [...candidates].sort((a, b) => b.amount - a.amount).slice(0, 40);
+  await mapConcurrent(historicalCandidates, async (stock) => {
     try {
       const rows = await fetchDailyRows(stock.code);
       const last = rows.length - 1;

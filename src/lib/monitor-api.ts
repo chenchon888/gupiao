@@ -69,7 +69,7 @@ function volumeMultipleAt(data: MinuteDataPoint[], index: number): number {
 }
 
 export function evaluateStockSignal(
-  stock: StockPoolItem,
+  stock: Pick<StockPoolItem, 'fullCode' | 'code' | 'name'>,
   quote: RealQuoteData,
   data: MinuteDataPoint[],
   settings: MonitorSettings,
