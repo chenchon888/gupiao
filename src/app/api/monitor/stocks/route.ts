@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isMonitoredSecurity } from '@/lib/a-share';
-import { readMonitorStocks, writeMonitorStocks } from '@/lib/monitor-store';
+import { readMonitorStocks, updateWaveMonitor, writeMonitorStocks } from '@/lib/monitor-store';
+import { getRealQuote } from '@/lib/real-stock-api';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +29,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ success: true, data: existing || stocks[stocks.length - 1], storage: 'server-file' });
   } catch (error) {
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '添加监控证券失败' }, { status: 500 });
+  }
+}
+
+export async function PUT(request: NextRequest) {
+  try {
+    const body = await request.json() as { fullCode?: string; enabled?: boolean; costPrice?: number };
+    if (!body.fullCode || typeof body.enabled !== 'boolean') return NextResponse.json({ success: false, error: '缺少波段开关或证券代码' }, { status: 400 });
+    const initialPrice = body.enabled ? (await getRealQuote(body.fullCode)).price : undefined;
+    const data = await updateWaveMonitor(body.fullCode.toLowerCase(), { enabled: body.enabled, costPrice: body.costPrice, initialPrice });
+    return NextResponse.json({ success: true, data });
+  } catch (error) {
+    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '波段配置保存失败' }, { status: 500 });
   }
 }
 

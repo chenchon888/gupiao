@@ -1,3 +1,5 @@
+import { countAShareTradingDays, isAShareTradingDay, shanghaiDateKey } from '@/lib/a-share';
+
 export type FeePreset = 'low' | 'standard' | 'etf';
 export type TradeType = 'BUY' | 'SELL';
 
@@ -30,7 +32,15 @@ export interface SimPosition {
   trailingProfit: number;
   highestPrice: number;
   buyReason: string;
+  firstBuyDate: string;
   lastBuyDate: string;
+  partialSold: boolean;
+  breakEvenProtected: boolean;
+  ma5BreakEnabled: boolean;
+  halfProfitNotified: boolean;
+  lastMa5AlertDate?: string;
+  lastStaleAlertDate?: string;
+  ma5?: number;
 }
 
 export interface SimTrade {
@@ -59,7 +69,10 @@ export interface SimAccount {
   realizedProfit: number;
   feePreset: FeePreset;
   dingtalkEnabled: boolean;
-  version: 4;
+  halfProfitPercent: number;
+  staleTradingDays: number;
+  staleProfitPercent: number;
+  version: 5;
   revision: number;
   updatedAt: string;
 }
@@ -74,7 +87,8 @@ export function createDefaultAccount(): SimAccount {
   return {
     initialCapital: 1_000_000, cash: 1_000_000, frozenCash: 0, totalAssets: 1_000_000,
     positions: [], trades: [], realizedProfit: 0, feePreset: 'low', dingtalkEnabled: false,
-    version: 4, revision: 0, updatedAt: new Date().toISOString(),
+    halfProfitPercent: 3, staleTradingDays: 5, staleProfitPercent: 1,
+    version: 5, revision: 0, updatedAt: new Date().toISOString(),
   };
 }
 
@@ -98,13 +112,13 @@ export function calculateBreakEvenPrice(costPrice: number, preset: FeePreset): n
 }
 
 export function shanghaiDate(date = new Date()): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  return shanghaiDateKey(date);
 }
 
 export function nextShanghaiTradingDay(dateString: string): string {
   const date = new Date(`${dateString}T12:00:00+08:00`);
   if (Number.isNaN(date.getTime())) return shanghaiDate();
-  do { date.setUTCDate(date.getUTCDate() + 1); } while ([0, 6].includes(date.getUTCDay()));
+  do { date.setUTCDate(date.getUTCDate() + 1); } while (!isAShareTradingDay(date));
   return shanghaiDate(date);
 }
 
@@ -118,7 +132,7 @@ export function normalizeAccount(input: unknown): SimAccount {
   const value = input as Partial<SimAccount>;
   if (!Array.isArray(value.positions) || !Array.isArray(value.trades)) throw new Error('备份缺少持仓或成交记录');
   const feePreset: FeePreset = value.feePreset === 'standard' || value.feePreset === 'etf' ? value.feePreset : 'low';
-  const serverFormat = value.version === 4;
+  const serverFormat = Number(value.version) >= 4;
   const positions = value.positions.map((item): SimPosition => {
     const legacy = item as SimPosition & { shares?: number; availableShares?: number; avgCost?: number; stockCode?: string; stockName?: string; buyDate?: string };
     const quantity = Math.max(0, Math.floor(finite(item.quantity, finite(legacy.shares))));
@@ -133,7 +147,14 @@ export function normalizeAccount(input: unknown): SimAccount {
       stopLoss: serverFormat ? finite(item.stopLoss) : currentPrice * (1 + finite(item.stopLoss, -5) / 100),
       trailingProfit: serverFormat ? finite(item.trailingProfit) : currentPrice * (1 + finite(item.trailingProfit, 8) / 100),
       highestPrice: finite(item.highestPrice, currentPrice),
-      buyReason: String(item.buyReason || ''), lastBuyDate: String(item.lastBuyDate || legacy.buyDate || shanghaiDate()),
+      buyReason: String(item.buyReason || ''),
+      firstBuyDate: String(item.firstBuyDate || item.lastBuyDate || legacy.buyDate || shanghaiDate()),
+      lastBuyDate: String(item.lastBuyDate || legacy.buyDate || shanghaiDate()),
+      partialSold: Boolean(item.partialSold), breakEvenProtected: Boolean(item.breakEvenProtected),
+      ma5BreakEnabled: Boolean(item.ma5BreakEnabled), halfProfitNotified: Boolean(item.halfProfitNotified),
+      lastMa5AlertDate: item.lastMa5AlertDate ? String(item.lastMa5AlertDate) : undefined,
+      lastStaleAlertDate: item.lastStaleAlertDate ? String(item.lastStaleAlertDate) : undefined,
+      ma5: finite(item.ma5) > 0 ? finite(item.ma5) : undefined,
     };
   }).filter((item) => item.code && item.quantity > 0);
   const trades = value.trades.map((item, index): SimTrade => {
@@ -157,7 +178,10 @@ export function normalizeAccount(input: unknown): SimAccount {
   return {
     initialCapital, cash, frozenCash: 0, totalAssets: cash + positions.reduce((sum, item) => sum + item.marketValue, 0),
     positions, trades, realizedProfit: finite(value.realizedProfit), feePreset,
-    dingtalkEnabled: Boolean(value.dingtalkEnabled), version: 4,
+    dingtalkEnabled: Boolean(value.dingtalkEnabled),
+    halfProfitPercent: Math.min(100, Math.max(0.1, finite(value.halfProfitPercent, 3))),
+    staleTradingDays: Math.min(250, Math.max(1, Math.floor(finite(value.staleTradingDays, 5)))),
+    staleProfitPercent: Math.min(100, Math.max(0, finite(value.staleProfitPercent, 1))), version: 5,
     revision: Math.max(0, Math.floor(finite(value.revision))), updatedAt: String(value.updatedAt || new Date().toISOString()),
   };
 }

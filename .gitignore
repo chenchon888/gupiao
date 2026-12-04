@@ -118,6 +118,10 @@ pnpm-debug.log*
 lerna-debug.log*
 # Runtime data
 .sim-trading.json
+.notify-config.json
+.strategy-tracker.json
+.monitor-stocks.json
+.quant-stocks.json
 .monitor-state.json
 .market-events.json
 pids

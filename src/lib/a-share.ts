@@ -1,5 +1,49 @@
 export const MAIN_BOARD_PREFIXES = ['600', '601', '603', '605', '000', '001', '002', '003'] as const;
 
+/**
+ * A 股休市配置（交易所日期，按 Asia/Shanghai 计算）。
+ * 每年交易所正式公告后应复核下一年度区间；新增年份只需在此追加，不改变调度逻辑。
+ */
+export const A_SHARE_HOLIDAY_RANGES: ReadonlyArray<readonly [string, string]> = [
+  ['2026-01-01', '2026-01-02'],
+  ['2026-02-16', '2026-02-23'],
+  ['2026-04-06', '2026-04-06'],
+  ['2026-05-01', '2026-05-05'],
+  ['2026-06-19', '2026-06-19'],
+  ['2026-09-25', '2026-09-25'],
+  ['2026-10-01', '2026-10-07'],
+  ['2027-01-01', '2027-01-01'],
+  ['2027-02-05', '2027-02-12'],
+  ['2027-04-05', '2027-04-05'],
+  ['2027-05-03', '2027-05-05'],
+  ['2027-06-09', '2027-06-09'],
+  ['2027-09-15', '2027-09-15'],
+  ['2027-10-01', '2027-10-07'],
+];
+
+export function shanghaiDateKey(date = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+export function isAShareTradingDay(date = new Date()): boolean {
+  const key = shanghaiDateKey(date);
+  const weekday = new Date(`${key}T12:00:00+08:00`).getUTCDay();
+  if (weekday === 0 || weekday === 6) return false;
+  return !A_SHARE_HOLIDAY_RANGES.some(([start, end]) => key >= start && key <= end);
+}
+
+export function countAShareTradingDays(startDate: string, endDate = shanghaiDateKey()): number {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || endDate <= startDate) return 0;
+  let count = 0;
+  const cursor = new Date(`${startDate}T00:00:00Z`);
+  const end = new Date(`${endDate}T00:00:00Z`);
+  while (cursor < end && count < 1000) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    if (isAShareTradingDay(cursor)) count += 1;
+  }
+  return count;
+}
+
 export class MarketDataError extends Error {
   constructor(message: string, public readonly causeMessage?: string) {
     super(message);

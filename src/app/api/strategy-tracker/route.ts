@@ -1,0 +1,30 @@
+import { NextResponse } from 'next/server';
+import { getStrategyTracker, settleStrategyTracker, trackStrategyResults } from '@/lib/strategy-tracker';
+import { shanghaiDateKey } from '@/lib/a-share';
+
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  try {
+    return NextResponse.json({ success: true, data: await getStrategyTracker() }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '策略账本读取失败' }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json() as { action?: string; strategy?: string; code?: string; fullCode?: string; name?: string; price?: number; entryDate?: string };
+    if (body.action === 'settle') {
+      const changed = await settleStrategyTracker(shanghaiDateKey());
+      return NextResponse.json({ success: true, data: await getStrategyTracker(), changed });
+    }
+    if (!body.strategy || !body.code || !body.fullCode || !body.name || !Number.isFinite(body.price) || Number(body.price) <= 0) {
+      return NextResponse.json({ success: false, error: '请提供策略、股票与真实入选价' }, { status: 400 });
+    }
+    const added = await trackStrategyResults(body.strategy, [{ code: body.code, fullCode: body.fullCode, name: body.name, price: Number(body.price) }], body.entryDate || shanghaiDateKey());
+    return NextResponse.json({ success: true, added, data: await getStrategyTracker(), message: added ? '已纳入前向追踪' : '该股票当日已在此策略账本中' });
+  } catch (error) {
+    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '策略追踪保存失败' }, { status: 500 });
+  }
+}

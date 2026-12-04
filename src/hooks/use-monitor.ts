@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AlertItem, StockPoolItem } from '@/types/stock';
+import type { AlertItem, StockPoolItem, WaveMonitorConfig } from '@/types/stock';
 import { DEFAULT_MONITOR_SETTINGS, getMarketStatus, type MonitorSettings } from '@/lib/monitor-api';
 import type { MonitorServerState } from '@/lib/monitor-scheduler';
 
@@ -12,10 +12,10 @@ interface StateResponse {
   dingtalkConfigured?: boolean;
 }
 
-interface StockFileRecord { fullCode: string; name: string; addedAt: string }
+interface StockFileRecord { fullCode: string; name: string; addedAt: string; wave?: WaveMonitorConfig }
 
 function withoutQuote(record: StockFileRecord): StockPoolItem {
-  return { code: record.fullCode.slice(2), market: record.fullCode.slice(0, 2), fullCode: record.fullCode, name: record.name, price: 0, change: 0, changePercent: 0, preClose: 0, todayHigh: 0, todayLow: 0, todayOpen: 0, todayAmount: 0, turnoverRate: 0, vwap: 0, updateTime: '', themes: [] };
+  return { code: record.fullCode.slice(2), market: record.fullCode.slice(0, 2), fullCode: record.fullCode, name: record.name, price: 0, change: 0, changePercent: 0, preClose: 0, todayHigh: 0, todayLow: 0, todayOpen: 0, todayAmount: 0, turnoverRate: 0, vwap: 0, updateTime: '', themes: [], wave: record.wave };
 }
 
 export function useMonitor() {
@@ -144,6 +144,13 @@ export function useMonitor() {
     await refreshState();
   }, [refreshState]);
 
+  const updateWave = useCallback(async (fullCode: string, wave: WaveMonitorConfig) => {
+    const response = await fetch('/api/monitor/stocks', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fullCode, wave }) });
+    const json = await response.json() as { success: boolean; error?: string };
+    if (!response.ok || !json.success) throw new Error(json.error || '波段配置保存失败');
+    await refreshState();
+  }, [refreshState]);
+
   const toggleBrowserNotify = useCallback(async () => {
     if (!browserNotify && typeof Notification !== 'undefined' && Notification.permission === 'default') await Notification.requestPermission();
     setBrowserNotify((value) => !value);
@@ -160,7 +167,7 @@ export function useMonitor() {
     refreshStockPool, refreshQuotes: refreshStockPool, updateSettings,
     toggleMonitoring, toggleSound: () => setSoundEnabled((value) => !value),
     toggleNotification: toggleBrowserNotify, toggleBrowserNotify,
-    addStock, removeStock,
+    addStock, removeStock, updateWave,
     clearAlerts: async () => { await saveConfig({ clearAlerts: true }); },
   };
 }

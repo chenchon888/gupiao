@@ -152,6 +152,13 @@ export interface ThemeTag {
   name: string;
 }
 
+export interface WaveMonitorConfig {
+  enabled: boolean;
+  costPrice?: number;
+  highestPrice?: number;
+  highestAt?: string;
+}
+
 // 股票池项（所有行情数值均来自真实接口）
 export interface StockPoolItem {
   code: string;
@@ -170,10 +177,11 @@ export interface StockPoolItem {
   vwap: number;
   updateTime: string;
   themes: ThemeTag[];
+  wave?: WaveMonitorConfig;
 }
 
 // 预警类型
-export type AlertType = 'volume_surge' | 'vwap_low' | 'vwap_high';
+export type AlertType = 'volume_surge' | 'vwap_low' | 'vwap_high' | 'wave_support' | 'wave_trailing' | 'wave_breakdown' | 'wave_churn';
 
 // ====== 市场事件日历 ======
 

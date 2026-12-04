@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { Activity, Plus, RefreshCw, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Activity, Plus, RefreshCw, Search, Trash2, X, TrendingUp, Save } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { formatAmountShort } from '@/lib/monitor-api';
 import { cn } from '@/lib/utils';
-import type { SearchResult, StockPoolItem } from '@/types/stock';
+import type { SearchResult, StockPoolItem, WaveMonitorConfig } from '@/types/stock';
+import { RiskCheckButton } from '@/components/risk-check-button';
 
 interface Props {
   stocks: StockPoolItem[]; selectedStock: StockPoolItem | null;
@@ -17,9 +18,29 @@ interface Props {
   currentPrices?: Record<string, number>; currentChanges?: Record<string, number>;
   onAddStock?: (stock: SearchResult) => void | Promise<void>;
   onRemoveStock?: (fullCode: string) => void | Promise<void>; onClearAll?: () => void;
+  onSaveWave?: (fullCode: string, wave: WaveMonitorConfig) => Promise<void>;
 }
 
-export function StockPoolList({ stocks, selectedStock, onSelectStock, onRefresh, refreshing, currentPrices, currentChanges, onAddStock, onRemoveStock, onClearAll }: Props) {
+function WaveEditor({ stock, onSave }: { stock: StockPoolItem; onSave: (wave: WaveMonitorConfig) => Promise<void> }) {
+  const [enabled, setEnabled] = useState(Boolean(stock.wave?.enabled));
+  const [cost, setCost] = useState(stock.wave?.costPrice?.toString() || '');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setEnabled(Boolean(stock.wave?.enabled)); setCost(stock.wave?.costPrice?.toString() || ''); }, [stock.wave?.costPrice, stock.wave?.enabled]);
+  const save = async (nextEnabled = enabled) => {
+    const costPrice = cost ? Number(cost) : undefined;
+    if (costPrice !== undefined && (!Number.isFinite(costPrice) || costPrice <= 0)) return;
+    setSaving(true);
+    try { await onSave({ enabled: nextEnabled, costPrice, highestPrice: stock.wave?.highestPrice, highestAt: stock.wave?.highestAt }); }
+    finally { setSaving(false); }
+  };
+  return <div className="rounded border border-border/50 bg-background/40 p-2 space-y-2" onClick={(event) => event.stopPropagation()}>
+    <div className="flex items-center justify-between gap-2 text-[11px]"><span className="flex items-center gap-1 text-blue-400"><TrendingUp className="h-3 w-3" />多日趋势波段（独立于做 T）</span><label className="flex items-center gap-1"><input type="checkbox" checked={enabled} onChange={(event) => { setEnabled(event.target.checked); void save(event.target.checked); }} className="accent-blue-500" />启用</label></div>
+    {enabled && <div className="flex items-end gap-2"><label className="text-[10px] text-muted-foreground">成本价（可选）<Input type="number" min="0" step="0.001" value={cost} onChange={(event) => setCost(event.target.value)} className="mt-1 h-7 text-xs" placeholder="留空不启用成本保护" /></label><Button size="sm" variant="outline" className="h-7 px-2" disabled={saving} onClick={() => void save()}><Save className="h-3 w-3" />保存</Button></div>}
+    {stock.wave?.highestPrice ? <div className="text-[10px] text-muted-foreground">监控后最高 {stock.wave.highestPrice.toFixed(3)} · {stock.wave.highestAt ? new Date(stock.wave.highestAt).toLocaleString('zh-CN') : '--'}</div> : null}
+  </div>;
+}
+
+export function StockPoolList({ stocks, selectedStock, onSelectStock, onRefresh, refreshing, currentPrices, currentChanges, onAddStock, onRemoveStock, onClearAll, onSaveWave }: Props) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -63,7 +84,8 @@ export function StockPoolList({ stocks, selectedStock, onSelectStock, onRefresh,
               <button className="absolute inset-0" onClick={() => onSelectStock(stock)} aria-label={`查看${stock.name}`} />
               <div className="col-span-5 min-w-0"><div className="truncate text-sm font-medium">{stock.name}</div><div className="text-[10px] text-muted-foreground">{stock.fullCode}</div></div>
               <div className="col-span-3 text-right"><div className={cn('text-sm font-semibold tabular-nums', change >= 0 ? 'text-red-500' : 'text-green-500')}>{price > 0 ? price.toFixed(2) : '--'}</div><div className={cn('text-[10px] tabular-nums', change >= 0 ? 'text-red-500' : 'text-green-500')}>{price > 0 ? `${change >= 0 ? '+' : ''}${change.toFixed(2)}%` : '待开盘更新'}</div></div>
-              <div className="col-span-4 text-right text-[11px]"><div>VWAP {stock.vwap > 0 ? stock.vwap.toFixed(2) : '--'}</div><div className="text-muted-foreground">成交额 {stock.todayAmount > 0 ? formatAmountShort(stock.todayAmount) : '--'}</div></div>
+              <div className="col-span-4 text-right text-[11px]"><div>VWAP {stock.vwap > 0 ? stock.vwap.toFixed(2) : '--'}</div><div className="text-muted-foreground">成交额 {stock.todayAmount > 0 ? formatAmountShort(stock.todayAmount) : '--'}</div><div className="relative z-10 mt-1 flex justify-end"><RiskCheckButton code={stock.code} name={stock.name} /></div></div>
+              {onSaveWave && <div className="relative z-10 col-span-12"><WaveEditor stock={stock} onSave={(wave) => onSaveWave(stock.fullCode, wave)} /></div>}
               {onRemoveStock && <button className="absolute right-1 top-1 z-10 hidden group-hover:block rounded bg-background p-0.5 text-muted-foreground hover:text-destructive" onClick={(event) => { event.stopPropagation(); void Promise.resolve(onRemoveStock(stock.fullCode)).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '删除失败')); }}><X className="h-3 w-3" /></button>}
             </div>;
           })}</div>}

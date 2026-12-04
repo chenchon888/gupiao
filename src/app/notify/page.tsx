@@ -1,25 +1,66 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { StockHeader } from '@/components/stock-header';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Bell, CheckCircle, Loader2, Send, XCircle } from 'lucide-react';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Bell, CheckCircle, Loader2, Save, Send, XCircle } from 'lucide-react';
 
-interface NotifyStatus { configured: boolean; webhookConfigured: boolean; secretConfigured: boolean; keywordConfigured: boolean }
+interface NotifyStatus {
+  configured: boolean;
+  webhookConfigured: boolean;
+  secretConfigured: boolean;
+  keywordConfigured: boolean;
+  deepSeekConfigured: boolean;
+  webhookMasked: string;
+  secretMasked: string;
+  deepSeekKeyMasked: string;
+  keyword: string;
+  deepSeekBaseUrl: string;
+}
+
+type ConfigField = 'webhook' | 'secret' | 'keyword' | 'deepSeekKey' | 'deepSeekBaseUrl';
 
 export default function NotifySettingsPage() {
   const [status, setStatus] = useState<NotifyStatus | null>(null);
+  const [form, setForm] = useState({ webhook: '', secret: '', keyword: '', deepSeekKey: '', deepSeekBaseUrl: '' });
   const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ success: boolean; message: string } | null>(null);
   const load = useCallback(async () => {
     try {
       const response = await fetch('/api/notify/dingtalk', { cache: 'no-store' });
-      const json = await response.json() as { success: boolean; data?: NotifyStatus };
-      if (json.success && json.data) setStatus(json.data);
+      const json = await response.json() as { success: boolean; data?: NotifyStatus; error?: string };
+      if (json.success && json.data) {
+        setStatus(json.data);
+        setForm((current) => ({ ...current, keyword: json.data?.keyword || '', deepSeekBaseUrl: json.data?.deepSeekBaseUrl || '' }));
+      } else setResult({ success: false, message: json.error || '无法读取服务端通知配置' });
     } catch { setResult({ success: false, message: '无法读取服务端通知配置状态' }); }
   }, []);
   useEffect(() => { void load(); }, [load]);
+
+  const save = async (event: FormEvent) => {
+    event.preventDefault();
+    setSaving(true); setResult(null);
+    try {
+      const response = await fetch('/api/notify/dingtalk', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(form) });
+      const data = await response.json() as { success?: boolean; data?: NotifyStatus; message?: string; error?: string };
+      if (data.data) setStatus(data.data);
+      setResult({ success: Boolean(data.success), message: data.message || data.error || '保存失败' });
+      if (data.success) setForm((current) => ({ ...current, webhook: '', secret: '', deepSeekKey: '' }));
+    } catch (cause) { setResult({ success: false, message: cause instanceof Error ? cause.message : '网络错误' }); }
+    finally { setSaving(false); }
+  };
+
+  const clearField = async (field: ConfigField) => {
+    const response = await fetch('/api/notify/dingtalk', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clearFields: [field] }) });
+    const data = await response.json() as { success?: boolean; data?: NotifyStatus; error?: string };
+    if (data.data) setStatus(data.data);
+    setResult({ success: Boolean(data.success), message: data.success ? '已清除该项网页配置并立即生效' : data.error || '清除失败' });
+  };
+
   const test = async () => {
     setTesting(true); setResult(null);
     try {
@@ -30,16 +71,23 @@ export default function NotifySettingsPage() {
     finally { setTesting(false); }
   };
   const rows = [
-    ['DINGTALK_WEBHOOK', status?.webhookConfigured, '机器人完整 Webhook，必填'],
-    ['DINGTALK_SECRET', status?.secretConfigured, '加签密钥，开启加签时必填'],
-    ['DINGTALK_KEYWORD', status?.keywordConfigured, '自定义关键词，可选'],
+    ['钉钉 Webhook', status?.webhookConfigured, status?.webhookMasked || '未配置'],
+    ['加签 Secret', status?.secretConfigured, status?.secretMasked || '未设置'],
+    ['安全关键词', status?.keywordConfigured, status?.keyword || '未设置'],
+    ['DeepSeek API Key', status?.deepSeekConfigured, status?.deepSeekKeyMasked || '未配置'],
   ] as const;
-  return <div className="min-h-screen flex flex-col"><StockHeader onSelectStock={() => {}} /><main className="flex-1 p-6 max-w-3xl mx-auto w-full space-y-6">
-    <div><h1 className="text-2xl font-bold flex items-center gap-2"><Bell className="h-6 w-6" />通知设置</h1><p className="text-muted-foreground mt-1">仅展示服务端环境变量是否加载，不会向浏览器返回 Webhook、密钥或关键词明文。</p></div>
-    <Card><CardHeader><CardTitle>钉钉机器人</CardTitle><CardDescription>修改项目根目录 .env.local 后重启服务生效</CardDescription></CardHeader><CardContent className="space-y-5">
-      <div className="divide-y rounded border">{rows.map(([name, configured, hint]) => <div key={name} className="flex items-center justify-between gap-4 p-4 text-sm"><div><code>{name}</code><p className="mt-1 text-xs text-muted-foreground">{hint}</p></div><span className={`flex items-center gap-1 text-xs ${configured ? 'text-emerald-500' : 'text-muted-foreground'}`}>{configured ? <CheckCircle className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}{configured ? '已加载' : name === 'DINGTALK_WEBHOOK' ? '未配置' : '未设置'}</span></div>)}</div>
-      <p className="text-xs text-muted-foreground">配置关键词后，如果真实推送正文未包含该词，服务端会自动补到正文开头。测试按钮会发起真实钉钉请求，不生成模拟成功结果。</p>
-      <div className="flex flex-wrap items-center gap-3"><Button onClick={test} disabled={testing || !status?.webhookConfigured}>{testing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />}发送真实测试消息</Button>{result && <span className={`flex items-center gap-1 text-sm ${result.success ? 'text-emerald-500' : 'text-red-500'}`}>{result.success ? <CheckCircle className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}{result.message}</span>}</div>
+  const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
+  return <div className="min-h-screen flex flex-col"><StockHeader onSelectStock={() => {}} /><main className="flex-1 p-6 max-w-4xl mx-auto w-full space-y-6">
+    <div><h1 className="text-2xl font-bold flex items-center gap-2"><Bell className="h-6 w-6" />通知与 AI 配置中心</h1><p className="text-muted-foreground mt-1">网页配置保存到服务端 .notify-config.json，优先于环境变量并立即热生效。</p></div>
+    <Card><CardHeader><CardTitle>当前加载状态</CardTitle><CardDescription>敏感字段只显示脱敏结果，密钥不会明文下发到浏览器</CardDescription></CardHeader><CardContent>
+      <div className="grid gap-3 sm:grid-cols-2">{rows.map(([name, configured, value]) => <div key={name} className="rounded border p-3 text-sm"><div className="flex items-center justify-between gap-3"><span>{name}</span><span className={`flex items-center gap-1 text-xs ${configured ? 'text-emerald-500' : 'text-muted-foreground'}`}>{configured ? <CheckCircle className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}{configured ? '已加载' : '未配置'}</span></div><p className="mt-2 truncate font-mono text-xs text-muted-foreground" title={value}>{value}</p></div>)}</div>
     </CardContent></Card>
+    <form onSubmit={save}><Card><CardHeader><CardTitle>网页配置</CardTitle><CardDescription>密钥输入框留空表示保留原值；点击清除可用空值覆盖对应环境变量</CardDescription></CardHeader><CardContent className="space-y-5">
+      <div className="space-y-2"><div className="flex items-center justify-between"><Label htmlFor="webhook">钉钉 Webhook URL</Label><Button type="button" variant="ghost" size="sm" onClick={() => void clearField('webhook')}>清除</Button></div><Input id="webhook" type="password" autoComplete="off" value={form.webhook} onChange={(event) => update('webhook', event.target.value)} placeholder={status?.webhookMasked || 'https://oapi.dingtalk.com/robot/send?access_token=...'} /></div>
+      <div className="grid gap-5 md:grid-cols-2"><div className="space-y-2"><div className="flex items-center justify-between"><Label htmlFor="secret">加签 Secret（可选）</Label><Button type="button" variant="ghost" size="sm" onClick={() => void clearField('secret')}>清除</Button></div><Input id="secret" type="password" autoComplete="new-password" value={form.secret} onChange={(event) => update('secret', event.target.value)} placeholder={status?.secretMasked || '留空保留原值'} /></div><div className="space-y-2"><Label htmlFor="keyword">安全关键词（可选）</Label><Input id="keyword" value={form.keyword} onChange={(event) => update('keyword', event.target.value)} placeholder="例如：波动" /></div></div>
+      <div className="grid gap-5 md:grid-cols-2"><div className="space-y-2"><div className="flex items-center justify-between"><Label htmlFor="deepseek">DeepSeek API Key（可选）</Label><Button type="button" variant="ghost" size="sm" onClick={() => void clearField('deepSeekKey')}>清除</Button></div><Input id="deepseek" type="password" autoComplete="new-password" value={form.deepSeekKey} onChange={(event) => update('deepSeekKey', event.target.value)} placeholder={status?.deepSeekKeyMasked || '配置后启用 AI 排雷'} /></div><div className="space-y-2"><Label htmlFor="baseurl">DeepSeek Base URL（可选）</Label><Input id="baseurl" value={form.deepSeekBaseUrl} onChange={(event) => update('deepSeekBaseUrl', event.target.value)} placeholder="https://api.deepseek.com" /></div></div>
+      <p className="text-xs text-muted-foreground">所有钉钉消息统一执行关键词补全与可选加签。AI 排雷只提炼公开新闻和公告中的风险，不输出涨跌预测或买卖建议。</p>
+      <div className="flex flex-wrap items-center gap-3"><Button type="submit" disabled={saving}>{saving ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Save className="h-4 w-4 mr-2" />}保存并热生效</Button><Button type="button" variant="outline" onClick={test} disabled={testing || !status?.webhookConfigured}>{testing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Send className="h-4 w-4 mr-2" />}发送真实测试消息</Button>{result && <span className={`text-sm ${result.success ? 'text-emerald-500' : 'text-red-500'}`}>{result.message}</span>}</div>
+    </CardContent></Card></form>
   </main></div>;
 }

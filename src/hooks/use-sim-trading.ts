@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { calculateBreakEvenPrice, calculateFees, createDefaultAccount, getTradingReview, FEE_PRESETS, type FeeBreakdown, type FeePreset, type SimAccount, type SimPosition, type SimTrade } from '@/lib/sim-trading-core';
+import { countAShareTradingDays } from '@/lib/a-share';
 
 export { FEE_PRESETS } from '@/lib/sim-trading-core';
 export type { FeeBreakdown, FeePreset, SimAccount, SimPosition, SimTrade } from '@/lib/sim-trading-core';
@@ -12,6 +13,9 @@ export interface HoldingView {
   breakEvenPrice: number; stopLoss: number; trailingProfit: number; highestProfitPercent: number;
   buyReason: string; totalBuyFees: number; totalSellFees: number; totalFees: number;
   disciplineStatus: 'normal' | 'stop_loss' | 'trailing_profit';
+  halfProfitAlert: boolean; staleAlert: boolean; ma5BreakAlert: boolean;
+  partialSold: boolean; breakEvenProtected: boolean; ma5BreakEnabled: boolean;
+  holdingTradingDays: number; ma5?: number;
 }
 
 type LegacyTrade = Omit<SimTrade, 'type' | 'code' | 'name' | 'quantity' | 'fees'> & {
@@ -21,11 +25,13 @@ type LegacyTrade = Omit<SimTrade, 'type' | 'code' | 'name' | 'quantity' | 'fees'
 
 type AccountView = SimAccount & { initialCash: number };
 
-function toHolding(position: SimPosition, trades: SimTrade[], preset: FeePreset): HoldingView {
+function toHolding(position: SimPosition, account: SimAccount): HoldingView {
+  const { trades, feePreset: preset } = account;
   const related = trades.filter((trade) => trade.code === position.code);
   const totalBuyFees = related.filter((trade) => trade.type === 'BUY').reduce((sum, trade) => sum + trade.fees.total, 0);
   const totalSellFees = related.filter((trade) => trade.type === 'SELL').reduce((sum, trade) => sum + trade.fees.total, 0);
   const hadProfitTarget = position.highestPrice >= position.trailingProfit;
+  const holdingTradingDays = countAShareTradingDays(position.firstBuyDate);
   return {
     stockCode: position.fullCode, stockName: position.name, shares: position.quantity,
     availableShares: position.availableQuantity, avgCost: position.costPrice, currentPrice: position.currentPrice,
@@ -36,6 +42,11 @@ function toHolding(position: SimPosition, trades: SimTrade[], preset: FeePreset)
     highestProfitPercent: position.costPrice > 0 ? (position.highestPrice / position.costPrice - 1) * 100 : 0,
     buyReason: position.buyReason, totalBuyFees, totalSellFees, totalFees: totalBuyFees + totalSellFees,
     disciplineStatus: position.currentPrice <= position.stopLoss ? 'stop_loss' : hadProfitTarget && position.currentPrice <= position.trailingProfit ? 'trailing_profit' : 'normal',
+    halfProfitAlert: position.profitLossPercent >= account.halfProfitPercent,
+    staleAlert: holdingTradingDays >= account.staleTradingDays && position.profitLossPercent < account.staleProfitPercent,
+    ma5BreakAlert: Boolean(position.ma5BreakEnabled && position.ma5 && position.currentPrice < position.ma5),
+    partialSold: position.partialSold, breakEvenProtected: position.breakEvenProtected,
+    ma5BreakEnabled: position.ma5BreakEnabled, holdingTradingDays, ma5: position.ma5,
   };
 }
 
@@ -88,7 +99,7 @@ export function useSimTrading() {
 
   useEffect(() => { void load(); }, [load]);
 
-  const holdings = useMemo(() => account.positions.map((position) => toHolding(position, account.trades, account.feePreset)), [account]);
+  const holdings = useMemo(() => account.positions.map((position) => toHolding(position, account)), [account]);
   const trades = useMemo<LegacyTrade[]>(() => account.trades.map((trade) => ({
     ...trade, type: trade.type === 'BUY' ? 'buy' : 'sell', stockCode: trade.code, stockName: trade.name,
     shares: trade.quantity, fees: { ...trade.fees, stampDuty: trade.fees.stampTax },
@@ -117,6 +128,14 @@ export function useSimTrading() {
     setAccount((previous) => ({ ...previous, dingtalkEnabled }));
     void send({ action: 'settings', dingtalkEnabled }).catch(() => undefined);
   }, [send]);
+  const setDisciplineSettings = useCallback((settings: { halfProfitPercent?: number; staleTradingDays?: number; staleProfitPercent?: number }) => {
+    setAccount((previous) => ({ ...previous, ...settings }));
+    void send({ action: 'settings', ...settings }).catch(() => undefined);
+  }, [send]);
+  const protectBreakEven = useCallback(async (fullCode: string) => {
+    try { await send({ action: 'protect-breakeven', fullCode }); return { success: true as const }; }
+    catch (reason) { return { success: false as const, error: reason instanceof Error ? reason.message : '底仓保本设置失败' }; }
+  }, [send]);
 
   const exportBackup = useCallback(() => {
     const blob = new Blob([JSON.stringify(account, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -133,7 +152,7 @@ export function useSimTrading() {
 
   return {
     account: accountView, holdings, trades, loading, error, warnings, review,
-    buyStock, sellStock, setFeePreset, setDingtalkEnabled,
+    buyStock, sellStock, setFeePreset, setDingtalkEnabled, setDisciplineSettings, protectBreakEven,
     refreshPrices: async () => { await send({ action: 'refresh' }); },
     resetAccount: () => { if (window.confirm('确定清空服务端账户、持仓和全部成交记录？此操作不可撤销。')) void send({ action: 'reset' }).catch(() => undefined); },
     exportBackup, importBackup, reload: load,

@@ -1,10 +1,27 @@
 import { NextResponse } from 'next/server';
 import { getDingTalkStatus, isDingTalkConfigured, sendMarkdownMessage, sendTextMessage } from '@/lib/dingtalk';
+import { saveNotifyConfig, type NotifyConfigInput } from '@/lib/notify-config';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   return NextResponse.json({ success: true, data: getDingTalkStatus() }, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function PUT(request: Request) {
+  try {
+    const body = await request.json() as NotifyConfigInput;
+    if (body.webhook && !/^https:\/\//i.test(body.webhook)) {
+      return NextResponse.json({ success: false, error: 'Webhook 必须是 HTTPS URL' }, { status: 400 });
+    }
+    if (body.deepSeekBaseUrl && !/^https:\/\//i.test(body.deepSeekBaseUrl)) {
+      return NextResponse.json({ success: false, error: 'DeepSeek Base URL 必须是 HTTPS URL' }, { status: 400 });
+    }
+    const data = await saveNotifyConfig(body);
+    return NextResponse.json({ success: true, data, message: '配置已写入 .notify-config.json 并立即生效' });
+  } catch (error) {
+    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '配置保存失败' }, { status: 500 });
+  }
 }
 
 export async function POST(request: Request) {

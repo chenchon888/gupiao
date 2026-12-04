@@ -1,7 +1,8 @@
 import { getRealKLine } from '@/lib/real-stock-api';
+import { fetchExternalJson, toEastmoneySecId } from '@/lib/a-share';
 import { enrichVolumeRatios, fetchMainBoardSnapshots, filterListedOverOneYear, type MainBoardSnapshot } from '@/lib/market-snapshot';
 
-export type QuantStrategyKey = 'dawn' | 'tail_sniper' | 'first_yin' | 'ma_breakout' | 'early_rise';
+export type QuantStrategyKey = 'dawn' | 'tail_sniper' | 'first_yin' | 'ma_breakout' | 'early_rise' | 'midday_pullback';
 export type QuantParams = Record<string, number>;
 
 export interface QuantParamDef { key: string; label: string; unit?: string; min: number; max: number; step: number }
@@ -9,7 +10,7 @@ export interface QuantStrategyDef { key: QuantStrategyKey; name: string; timeHin
 export interface QuantScanItem {
   code: string; name: string; fullCode: string; market: string; price: number; changePercent: number;
   turnoverRate: number; volumeRatio: number; marketCap: number; floatMarketCap: number; amount: number;
-  vwap: number; aboveVwap: boolean; listingDate: string;
+  vwap: number; aboveVwap: boolean; listingDate: string; highChangePercent?: number; industry?: string;
 }
 
 const param = (key: string, label: string, min: number, max: number, step: number, unit = ''): QuantParamDef => ({ key, label, min, max, step, unit });
@@ -34,6 +35,11 @@ export const QUANT_STRATEGIES: QuantStrategyDef[] = [
     key: 'early_rise', name: '早盘半路起爆', timeHint: '交易日 09:40–10:00 用', description: '低价适中市值、涨幅 3%–6%、放量换手并站上 VWAP',
     params: { priceMin: 3, priceMax: 8, capMin: 30, capMax: 150, changeMin: 3, changeMax: 6, turnoverMin: 2, volumeRatioMin: 2 },
     paramDefs: [param('priceMin', '最低股价', 0, 100, 0.1, '元'), param('priceMax', '最高股价', 0, 200, 0.1, '元'), param('capMin', '最小总市值', 0, 1000, 1, '亿'), param('capMax', '最大总市值', 1, 2000, 1, '亿'), param('changeMin', '最小涨幅', -20, 20, 0.1, '%'), param('changeMax', '最大涨幅', -20, 20, 0.1, '%'), param('turnoverMin', '最小换手率', 0, 50, 0.1, '%'), param('volumeRatioMin', '最小量比', 0, 20, 0.1)],
+  },
+  {
+    key: 'midday_pullback', name: '午盘回踩低吸', timeHint: '交易日 10:30–11:15 用', description: '早盘冲高超 4% 后回踩，保持正收益并站上 VWAP',
+    params: { highChangeMin: 4, changeMin: 1, changeMax: 4, turnoverMin: 3, turnoverMax: 10 },
+    paramDefs: [param('highChangeMin', '早盘最高涨幅大于', 1, 15, 0.1, '%'), param('changeMin', '当前最小涨幅', -10, 15, 0.1, '%'), param('changeMax', '当前最大涨幅', -10, 15, 0.1, '%'), param('turnoverMin', '最小换手率', 0, 50, 0.1, '%'), param('turnoverMax', '最大换手率', 0, 80, 0.1, '%')],
   },
   {
     key: 'ma_breakout', name: '均线黏合起爆', timeHint: '14:45 尾盘或盘后用', description: 'MA5/MA10 上穿 MA20，MACD 同步金叉',
@@ -110,10 +116,24 @@ function toItem(stock: MainBoardSnapshot): QuantScanItem {
     changePercent: stock.changePercent, turnoverRate: stock.turnoverRate, volumeRatio: stock.volumeRatio,
     marketCap: stock.marketCap, floatMarketCap: stock.floatMarketCap, amount: stock.amount, vwap,
     aboveVwap: vwap > 0 && stock.price >= vwap, listingDate: stock.listingDate,
+    highChangePercent: stock.preClose > 0 ? (stock.high / stock.preClose - 1) * 100 : undefined,
   };
 }
 
 function between(value: number, min: number, max: number): boolean { return value >= min && value <= max; }
+
+async function withRealIndustries(items: QuantScanItem[]): Promise<QuantScanItem[]> {
+  const output = [...items];
+  await mapConcurrent(items.slice(0, 50), async (item) => {
+    const index = items.indexOf(item);
+    try {
+      const response = await fetchExternalJson<{ data?: { f127?: string } }>(`https://push2.eastmoney.com/api/qt/stock/get?secid=${toEastmoneySecId(item.code)}&fields=f57,f58,f127`, { label: `${item.code}行业资料`, timeoutMs: 6000, retries: 0 });
+      const industry = response.data?.f127?.trim();
+      if (industry && industry !== '-') output[index] = { ...item, industry };
+    } catch { /* 行业资料不可用时保留为空，不使用推测板块 */ }
+  }, 4);
+  return output;
+}
 
 export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantParams, mainBoardOnly = true): Promise<{ stocks: QuantScanItem[]; scanned: number; candidates: number; updateTime: string; errors: string[] }> {
   const definition = QUANT_STRATEGIES.find((item) => item.key === strategy);
@@ -132,15 +152,18 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
   } else if (strategy === 'early_rise') {
     const base = snapshots.filter((s) => between(s.price, p.priceMin, p.priceMax) && between(s.marketCap / 1e8, p.capMin, p.capMax) && between(s.changePercent, p.changeMin, p.changeMax) && s.turnoverRate > p.turnoverMin && s.volume > 0 && s.price > s.amount / s.volume);
     candidates = (await enrichVolumeRatios(base)).filter((s) => s.volumeRatio > p.volumeRatioMin);
+  } else if (strategy === 'midday_pullback') {
+    candidates = snapshots.filter((s) => s.preClose > 0 && (s.high / s.preClose - 1) * 100 > p.highChangeMin && between(s.changePercent, p.changeMin, p.changeMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax) && s.volume > 0 && s.price > s.amount / s.volume);
   } else {
     const base = snapshots.filter((s) => between(s.price, p.priceMin, p.priceMax) && between(s.marketCap / 1e8, p.capMin, p.capMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax));
     candidates = (await enrichVolumeRatios(base)).filter((s) => s.volumeRatio > p.volumeRatioMin);
   }
 
-  if (strategy === 'dawn' || strategy === 'tail_sniper' || strategy === 'early_rise') {
+  if (strategy === 'dawn' || strategy === 'tail_sniper' || strategy === 'early_rise' || strategy === 'midday_pullback') {
     const enriched = strategy === 'dawn' ? candidates : await enrichVolumeRatios(candidates);
     const listed = await filterListedOverOneYear(enriched);
-    return { stocks: listed.map(toItem).sort((a, b) => b.amount - a.amount), scanned: snapshots.length, candidates: candidates.length, updateTime: new Date().toISOString(), errors: [] };
+    const stocks = await withRealIndustries(listed.map(toItem).sort((a, b) => b.amount - a.amount));
+    return { stocks, scanned: snapshots.length, candidates: candidates.length, updateTime: new Date().toISOString(), errors: [] };
   }
 
   const stocks: MainBoardSnapshot[] = [];
@@ -173,5 +196,6 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
   }, 4);
   const withRatios = await enrichVolumeRatios(stocks);
   const listed = await filterListedOverOneYear(withRatios);
-  return { stocks: listed.map(toItem).sort((a, b) => b.amount - a.amount), scanned: snapshots.length, candidates: candidates.length, updateTime: new Date().toISOString(), errors };
+  const resultStocks = await withRealIndustries(listed.map(toItem).sort((a, b) => b.amount - a.amount));
+  return { stocks: resultStocks, scanned: snapshots.length, candidates: candidates.length, updateTime: new Date().toISOString(), errors };
 }

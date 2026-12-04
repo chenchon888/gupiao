@@ -1,5 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { AlertItem } from '@/types/stock';
+import { getNotifyConfig, getNotifyPublicStatus } from '@/lib/notify-config';
 
 export interface DingTalkConfig { webhook: string; secret?: string; atMobiles?: string[]; isAtAll?: boolean }
 export interface DingTalkMessage {
@@ -10,9 +11,10 @@ export interface DingTalkMessage {
 }
 
 function serverConfig(config: Partial<DingTalkConfig> = {}): DingTalkConfig {
+  const stored = getNotifyConfig();
   return {
-    webhook: config.webhook || process.env.DINGTALK_WEBHOOK || '',
-    secret: config.secret || process.env.DINGTALK_SECRET || '',
+    webhook: config.webhook || stored.webhook,
+    secret: config.secret || stored.secret,
     atMobiles: config.atMobiles || [],
     isAtAll: config.isAtAll || false,
   };
@@ -29,20 +31,15 @@ function signedWebhook(webhook: string, secret?: string): string {
 }
 
 export function isDingTalkConfigured(): boolean {
-  return Boolean(process.env.DINGTALK_WEBHOOK);
+  return Boolean(getNotifyConfig().webhook);
 }
 
 export function getDingTalkStatus() {
-  return {
-    configured: isDingTalkConfigured(),
-    webhookConfigured: Boolean(process.env.DINGTALK_WEBHOOK?.trim()),
-    secretConfigured: Boolean(process.env.DINGTALK_SECRET?.trim()),
-    keywordConfigured: Boolean(process.env.DINGTALK_KEYWORD?.trim()),
-  };
+  return getNotifyPublicStatus();
 }
 
 function withKeyword(message: DingTalkMessage): DingTalkMessage {
-  const keyword = process.env.DINGTALK_KEYWORD?.trim();
+  const keyword = getNotifyConfig().keyword.trim();
   if (!keyword) return message;
   const existing = `${message.text?.content || ''}${message.markdown?.title || ''}${message.markdown?.text || ''}`;
   if (existing.includes(keyword)) return message;

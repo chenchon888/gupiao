@@ -163,11 +163,24 @@ StockAI 是一个专业的股票数据分析工具网页应用，支持A股、�
 - 搜索无结果或失败时切换新浪真实财经新闻并保留警告；两处都失败则明确报错，不使用模板新闻替代
 
 ### 10. 股票池管理
-- **波段监控股票池**：`/api/monitor/stocks`（GET/POST/DELETE）
+- **波段监控股票池**：`/api/monitor/stocks`（GET/POST/PUT/DELETE），PUT 保存单股波段开关、成本价和最高价
 - **量化分析股票池**：`/api/quant/stocks`（GET/POST/DELETE）
 - 支持清空全部（`DELETE ?fullCode=all`）
 - 使用JSON文件持久化存储（数据库不可用时）
 - 不自动填充默认股票，清空后保持为空
+
+### 11. 配置中心、AI 排雷与定时任务
+- `/notify` 与 `notify-config.ts` 将钉钉和 DeepSeek 配置保存到 `.notify-config.json`，分字段优先于环境变量并热生效；敏感值只可脱敏回显
+- `/api/ai/risk-check` 先检索真实公开材料，再调用 DeepSeek 流式生成 3 条风险点，不预测涨跌或提供买卖建议
+- `a-share.ts` 维护可扩展休市表；`monitor-scheduler.ts` 执行心跳、竞价/尾盘/盘后战报及策略结算，同日防重
+- `.strategy-tracker.json` 保存策略前向账本，T+1/T+3 仅按真实日 K 结算
+- `market-sentiment.ts` 的指数分时参考线使用真实分钟指数点位累计均值，禁止用指数成交额除以成交量
+
+### 12. 模拟盘纪律与 Windows 守护
+- 模拟账户版本 5 保存半仓止盈、时间止损阈值；持仓记录首次建仓、部分止盈、保本保护和 MA5 状态
+- 底仓保本只允许在部分卖出后执行，止损线使用含费保本卖出价；MA5 提醒只使用真实日 K
+- `scripts/start-win.bat` 调用 `scripts/windows-supervisor.cjs`，后者实际运行 `node dist\\server.js`；异常退出 5 秒重启
+- Windows 日志按天写入 `logs/app-YYYY-MM-DD.log`，启动及零点清理七天前日志；隐藏启动仍经由同一守护链路
 
 ## 数据来源说明
 - 腾讯财经：真实单股/批量行情、日周月 K、当日分钟累计成交量和成交额、股票搜索；日 K 受限时切换新浪真实 K 线并按周/月聚合

@@ -11,6 +11,10 @@ const config: Record<AlertType, { icon: typeof Activity; className: string }> = 
   volume_surge: { icon: Activity, className: 'text-red-500 bg-red-500/10 border-red-500/30' },
   vwap_low: { icon: ArrowDownToLine, className: 'text-amber-500 bg-amber-500/10 border-amber-500/30' },
   vwap_high: { icon: ArrowUpFromLine, className: 'text-violet-500 bg-violet-500/10 border-violet-500/30' },
+  wave_support: { icon: ArrowDownToLine, className: 'text-blue-500 bg-blue-500/10 border-blue-500/30' },
+  wave_trailing: { icon: ArrowUpFromLine, className: 'text-amber-500 bg-amber-500/10 border-amber-500/30' },
+  wave_breakdown: { icon: ArrowDownToLine, className: 'text-green-500 bg-green-500/10 border-green-500/30' },
+  wave_churn: { icon: Activity, className: 'text-orange-500 bg-orange-500/10 border-orange-500/30' },
 };
 
 export function AlertPanel({ alerts, totalAlerts }: { alerts: AlertItem[]; totalAlerts: number }) {

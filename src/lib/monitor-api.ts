@@ -1,5 +1,6 @@
 import type { AlertItem, AlertType, MarketStatus, MinuteDataPoint, StockPoolItem } from '@/types/stock';
 import type { RealQuoteData } from '@/lib/real-stock-api';
+import { isAShareTradingDay } from '@/lib/a-share';
 
 export interface MonitorSettings {
   volumeMultiple: number;
@@ -8,6 +9,16 @@ export interface MonitorSettings {
   lowDeviation: number;
   highDeviation: number;
   dingtalkEnabled: boolean;
+  turnConfirmation: boolean;
+  waveMaDeviation: number;
+  waveProfitTrigger: number;
+  waveDrawback: number;
+  waveTurnoverLimit: number;
+  waveHighDrawback: number;
+  heartbeatEnabled: boolean;
+  auctionReportEnabled: boolean;
+  tailReportEnabled: boolean;
+  closeReportEnabled: boolean;
 }
 
 export const DEFAULT_MONITOR_SETTINGS: MonitorSettings = {
@@ -17,6 +28,16 @@ export const DEFAULT_MONITOR_SETTINGS: MonitorSettings = {
   lowDeviation: -1.8,
   highDeviation: 1.8,
   dingtalkEnabled: false,
+  turnConfirmation: true,
+  waveMaDeviation: 1,
+  waveProfitTrigger: 8,
+  waveDrawback: 3,
+  waveTurnoverLimit: 15,
+  waveHighDrawback: 2.5,
+  heartbeatEnabled: true,
+  auctionReportEnabled: true,
+  tailReportEnabled: true,
+  closeReportEnabled: true,
 };
 
 function shanghaiParts(date: Date): { weekday: number; minutes: number } {
@@ -31,7 +52,7 @@ function shanghaiParts(date: Date): { weekday: number; minutes: number } {
 
 export function isTradingTime(date = new Date()): boolean {
   const { weekday, minutes } = shanghaiParts(date);
-  if (weekday === 0 || weekday === 6) return false;
+  if (weekday === 0 || weekday === 6 || !isAShareTradingDay(date)) return false;
   return (minutes >= 570 && minutes < 690) || (minutes >= 780 && minutes < 900);
 }
 
@@ -42,7 +63,7 @@ export function isOpeningNoise(date = new Date()): boolean {
 
 export function getMarketStatus(date = new Date()): MarketStatus {
   const { weekday, minutes } = shanghaiParts(date);
-  if (weekday === 0 || weekday === 6) return 'closed';
+  if (weekday === 0 || weekday === 6 || !isAShareTradingDay(date)) return 'closed';
   if (minutes < 570) return 'pre_open';
   if (minutes < 690) return 'trading';
   if (minutes < 780) return 'mid_break';
@@ -97,11 +118,21 @@ export function evaluateStockSignal(
   if (volumeConfirmed && latest.price > data[index - 1].price && (!settings.requireAboveVwap || aboveVwap)) {
     alerts.push(create('volume_surge', '有效放量拉升', `${multiple.toFixed(2)} 倍量，现价${aboveVwap ? '高于' : '低于'} VWAP`));
   }
-  if (deviation <= settings.lowDeviation) {
-    alerts.push(create('vwap_low', '做T低吸参考', `偏离 VWAP ${deviation.toFixed(2)}%，阈值 ${settings.lowDeviation.toFixed(2)}%`));
+  const earlier = data.slice(0, Math.max(0, index - 1));
+  const priorLow = earlier.length ? Math.min(...earlier.map((item) => item.price)) : latest.price;
+  const priorHigh = earlier.length ? Math.max(...earlier.map((item) => item.price)) : latest.price;
+  const lastTwo = data.slice(Math.max(0, index - 1));
+  const lowTurnConfirmed = !settings.turnConfirmation || (
+    lastTwo.length === 2 && lastTwo.every((item) => item.price > priorLow) && latest.price > data[index - 1].price
+  );
+  const highTurnConfirmed = !settings.turnConfirmation || (
+    lastTwo.length === 2 && lastTwo.every((item) => item.price < priorHigh) && latest.price < data[index - 1].price
+  );
+  if (deviation <= settings.lowDeviation && lowTurnConfirmed) {
+    alerts.push(create('vwap_low', '做T低吸参考', `偏离 VWAP ${deviation.toFixed(2)}%，连续两分钟未创新低且最新分钟回升`));
   }
-  if (deviation >= settings.highDeviation) {
-    alerts.push(create('vwap_high', '做T高抛参考', `偏离 VWAP +${deviation.toFixed(2)}%，阈值 +${settings.highDeviation.toFixed(2)}%`));
+  if (deviation >= settings.highDeviation && highTurnConfirmed) {
+    alerts.push(create('vwap_high', '做T高抛参考', `偏离 VWAP +${deviation.toFixed(2)}%，冲高停滞且最新分钟回落`));
   }
   return alerts;
 }
