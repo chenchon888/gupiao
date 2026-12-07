@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Activity, BellPlus, Check, Filter, Loader2, RefreshCw, ShieldCheck, Star, Crosshair, LineChart } from 'lucide-react';
+import { Activity, BellPlus, Check, Filter, Loader2, RefreshCw, ShieldCheck, Star, Crosshair, LineChart, CalendarPlus } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -115,6 +115,15 @@ export default function QuantPage() {
     } catch (reason) { setError(reason instanceof Error ? reason.message : '纳入追踪失败'); }
   };
 
+  const addAuction = async (stock: QuantScanItem) => {
+    try {
+      const response = await fetch('/api/auction-watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fullCode: stock.fullCode, code: stock.code, name: stock.name, strategy }) });
+      const json = await response.json() as { success: boolean; error?: string };
+      if (!response.ok || !json.success) throw new Error(json.error || '加入竞价观察池失败');
+      setMessage(`${stock.name} 已加入次日竞价观察池，保留两个交易日`); setError('');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : '加入竞价观察池失败'); }
+  };
+
   return (
     <div className="h-full overflow-auto p-3 space-y-3">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -202,7 +211,7 @@ export default function QuantPage() {
                       <td className="px-3 py-2.5 text-right tabular-nums">{stock.volumeRatio.toFixed(2)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{formatNumber(stock.marketCap / 1e8, 2)} 亿</td>
                       <td className="px-3 py-2.5 text-center"><Badge variant={stock.aboveVwap ? 'default' : 'secondary'} className={stock.aboveVwap ? 'bg-red-500/15 text-red-500 hover:bg-red-500/20' : ''}>{stock.aboveVwap ? '站稳' : '未站稳'} · {stock.vwap.toFixed(2)}</Badge></td>
-                      <td className="px-4 py-2.5"><div className="flex justify-end gap-1"><RiskCheckButton code={stock.code} name={stock.name} /><Button size="sm" variant="outline" onClick={() => void trackStock(stock)}><LineChart className="h-3.5 w-3.5" />追踪</Button><Button size="sm" variant="outline" disabled={addedMonitor.has(stock.fullCode)} onClick={() => addMonitor(stock)}><BellPlus className="h-3.5 w-3.5" />{addedMonitor.has(stock.fullCode) ? '已监控' : '加入监控'}</Button><Button size="sm" variant="ghost" disabled={isInWatchlist(stock.fullCode)} onClick={() => addWatchlist(stock)}><Star className="h-3.5 w-3.5" />{isInWatchlist(stock.fullCode) ? '已自选' : '自选'}</Button></div></td>
+                      <td className="px-4 py-2.5"><div className="flex justify-end gap-1"><RiskCheckButton code={stock.code} name={stock.name} /><Button size="sm" variant="outline" onClick={() => void addAuction(stock)}><CalendarPlus className="h-3.5 w-3.5" />竞价观察</Button><Button size="sm" variant="outline" onClick={() => void trackStock(stock)}><LineChart className="h-3.5 w-3.5" />追踪</Button><Button size="sm" variant="outline" disabled={addedMonitor.has(stock.fullCode)} onClick={() => addMonitor(stock)}><BellPlus className="h-3.5 w-3.5" />{addedMonitor.has(stock.fullCode) ? '已监控' : '加入监控'}</Button><Button size="sm" variant="ghost" disabled={isInWatchlist(stock.fullCode)} onClick={() => addWatchlist(stock)}><Star className="h-3.5 w-3.5" />{isInWatchlist(stock.fullCode) ? '已自选' : '自选'}</Button></div></td>
                     </tr>
                   ))}
                 </tbody>

@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { FEE_PRESETS, useSimTrading, type FeeBreakdown } from '@/hooks/use-sim-trading';
+import { PositionCalculator } from '@/components/position-calculator';
 import { cn } from '@/lib/utils';
 import type { SearchResult } from '@/types/stock';
 
@@ -97,6 +98,8 @@ export default function SimTradingPage() {
     </CardContent></Card>
 
     {disciplineHoldings.length > 0 && <div className="space-y-2">{disciplineHoldings.map((holding) => <div key={holding.stockCode} role="alert" className={cn('rounded-md border-2 p-4 flex items-start gap-3', holding.disciplineStatus === 'stop_loss' ? 'border-green-500 bg-green-500/10 text-green-500' : 'border-amber-500 bg-amber-500/10 text-amber-500')}><ShieldAlert className="h-5 w-5 shrink-0" /><div className="space-y-1"><div className="font-semibold">{holding.stockName}（{holding.stockCode}）持仓纪律提醒</div><div className="flex flex-wrap gap-1">{holding.halfProfitAlert && <Badge className="bg-amber-500 text-black">半仓止盈提示</Badge>}{holding.staleAlert && <Badge variant="outline" className="border-amber-500">资金僵死/时间止损</Badge>}{holding.ma5BreakAlert && <Badge variant="outline" className="border-amber-500">跌破 MA5</Badge>}{holding.disciplineStatus === 'stop_loss' && <Badge variant="outline">触及止损线</Badge>}{holding.disciplineStatus === 'trailing_profit' && <Badge variant="outline">移动止盈回撤</Badge>}</div><div className="text-sm">收益率 {holding.profitPercent.toFixed(2)}%，已持有 {holding.holdingTradingDays} 个交易日，最高浮盈 {holding.highestProfitPercent.toFixed(2)}%{holding.ma5 ? `，MA5 ${holding.ma5.toFixed(2)}` : ''}。请按买入纪律复核，提醒不构成买卖建议。</div></div></div>)}</div>}
+    <PositionCalculator />
+
     {(error || trading.error) && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{error || trading.error}</div>}
     {trading.warnings.length > 0 && <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-500">{trading.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
     {message && <div className="rounded-md border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-500">{message}</div>}

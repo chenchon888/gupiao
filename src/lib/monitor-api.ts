@@ -19,6 +19,7 @@ export interface MonitorSettings {
   auctionReportEnabled: boolean;
   tailReportEnabled: boolean;
   closeReportEnabled: boolean;
+  tFailurePercent: number;
 }
 
 export const DEFAULT_MONITOR_SETTINGS: MonitorSettings = {
@@ -38,6 +39,7 @@ export const DEFAULT_MONITOR_SETTINGS: MonitorSettings = {
   auctionReportEnabled: true,
   tailReportEnabled: true,
   closeReportEnabled: true,
+  tFailurePercent: 1,
 };
 
 function shanghaiParts(date: Date): { weekday: number; minutes: number } {

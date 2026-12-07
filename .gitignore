@@ -124,6 +124,9 @@ lerna-debug.log*
 .quant-stocks.json
 .monitor-state.json
 .market-events.json
+.auction-watch.json
+.report-archive.json
+backups/
 pids
 *.pid
 *.seed

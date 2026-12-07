@@ -1,8 +1,8 @@
-import { getRealKLine } from '@/lib/real-stock-api';
+import { getRealKLine, getRealQuote } from '@/lib/real-stock-api';
 import { fetchExternalJson, toEastmoneySecId } from '@/lib/a-share';
 import { enrichVolumeRatios, fetchMainBoardSnapshots, filterListedOverOneYear, type MainBoardSnapshot } from '@/lib/market-snapshot';
 
-export type QuantStrategyKey = 'dawn' | 'tail_sniper' | 'first_yin' | 'ma_breakout' | 'early_rise' | 'midday_pullback';
+export type QuantStrategyKey = 'dawn' | 'tail_sniper' | 'first_yin' | 'ma_breakout' | 'early_rise' | 'midday_pullback' | 'dividend';
 export type QuantParams = Record<string, number>;
 
 export interface QuantParamDef { key: string; label: string; unit?: string; min: number; max: number; step: number }
@@ -40,6 +40,11 @@ export const QUANT_STRATEGIES: QuantStrategyDef[] = [
     key: 'midday_pullback', name: '午盘回踩低吸', timeHint: '交易日 10:30–11:15 用', description: '早盘冲高超 4% 后回踩，保持正收益并站上 VWAP',
     params: { highChangeMin: 4, changeMin: 1, changeMax: 4, turnoverMin: 3, turnoverMax: 10 },
     paramDefs: [param('highChangeMin', '早盘最高涨幅大于', 1, 15, 0.1, '%'), param('changeMin', '当前最小涨幅', -10, 15, 0.1, '%'), param('changeMax', '当前最大涨幅', -10, 15, 0.1, '%'), param('turnoverMin', '最小换手率', 0, 50, 0.1, '%'), param('turnoverMax', '最大换手率', 0, 80, 0.1, '%')],
+  },
+  {
+    key: 'dividend', name: '红利避风港', timeHint: '弱市或年底防守用', description: '过滤高位与高波动，真实低估值复核，防御行业优先；不伪造股息率',
+    params: { changeMin: -5, changeMax: 5, turnoverMin: 0.05, turnoverMax: 5, amountMin: 0.8 },
+    paramDefs: [param('changeMin', '当日最小涨幅', -10, 10, 0.1, '%'), param('changeMax', '当日最大涨幅', -10, 10, 0.1, '%'), param('turnoverMax', '最大换手率', 0.1, 15, 0.1, '%'), param('amountMin', '最低成交额', 0, 100, 0.1, '亿')],
   },
   {
     key: 'ma_breakout', name: '均线黏合起爆', timeHint: '14:45 尾盘或盘后用', description: 'MA5/MA10 上穿 MA20，MACD 同步金叉',
@@ -154,6 +159,8 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
     candidates = (await enrichVolumeRatios(base)).filter((s) => s.volumeRatio > p.volumeRatioMin);
   } else if (strategy === 'midday_pullback') {
     candidates = snapshots.filter((s) => s.preClose > 0 && (s.high / s.preClose - 1) * 100 > p.highChangeMin && between(s.changePercent, p.changeMin, p.changeMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax) && s.volume > 0 && s.price > s.amount / s.volume);
+  } else if (strategy === 'dividend') {
+    candidates = snapshots.filter((s) => between(s.changePercent, p.changeMin, p.changeMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax) && s.amount >= p.amountMin * 1e8);
   } else {
     const base = snapshots.filter((s) => between(s.price, p.priceMin, p.priceMax) && between(s.marketCap / 1e8, p.capMin, p.capMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax));
     candidates = (await enrichVolumeRatios(base)).filter((s) => s.volumeRatio > p.volumeRatioMin);
@@ -168,7 +175,7 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
 
   const stocks: MainBoardSnapshot[] = [];
   const errors: string[] = [];
-  const historicalCandidates = [...candidates].sort((a, b) => b.amount - a.amount).slice(0, 40);
+  const historicalCandidates = [...candidates].sort((a, b) => b.amount - a.amount).slice(0, strategy === 'dividend' ? 160 : 40);
   await mapConcurrent(historicalCandidates, async (stock) => {
     try {
       const rows = await fetchDailyRows(stock.code);
@@ -181,6 +188,12 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
         const hadLimitUp = prior.some((row) => row.changePercent >= 9.5);
         const betweenMa = stock.price >= Math.min(ma5, ma10) && stock.price <= Math.max(ma5, ma10);
         if (hadLimitUp && today.close < today.open && today.changePercent < 9.5 && today.volume < yesterday.volume * p.shrinkRatio && betweenMa) stocks.push(stock);
+      } else if (strategy === 'dividend') {
+        const baseClose = rows[Math.max(0, rows.length - 120)]?.close || 0;
+        const gain = baseClose > 0 ? (today.close / baseClose - 1) * 100 : Infinity;
+        const volatility = average(rows.slice(-20).map((row) => Math.abs(row.changePercent)));
+        const quote = await getRealQuote(stock.fullCode);
+        if (gain <= 30 && volatility <= 2.5 && quote.pe > 0 && quote.pe <= 25 && quote.pb > 0 && quote.pb <= 3) stocks.push(stock);
       } else {
         const previousCloses = closes.slice(0, -1);
         const previousMa5 = average(previousCloses.slice(-5)), previousMa10 = average(previousCloses.slice(-10)), previousMa20 = average(previousCloses.slice(-20));
@@ -197,5 +210,9 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
   const withRatios = await enrichVolumeRatios(stocks);
   const listed = await filterListedOverOneYear(withRatios);
   const resultStocks = await withRealIndustries(listed.map(toItem).sort((a, b) => b.amount - a.amount));
+  if (strategy === 'dividend') {
+    const defensive = /银行|煤炭|中药|高速公路|铁路|港口|电力|公用事业/;
+    resultStocks.sort((a, b) => Number(defensive.test(b.industry || '')) - Number(defensive.test(a.industry || '')) || b.amount - a.amount);
+  }
   return { stocks: resultStocks, scanned: snapshots.length, candidates: candidates.length, updateTime: new Date().toISOString(), errors };
 }

@@ -7,6 +7,7 @@ import { AlertPanel } from '@/components/alert-panel';
 import { StockHeader } from '@/components/stock-header';
 import { StockPoolList } from '@/components/stock-pool-list';
 import { MarketSentimentBar } from '@/components/market-sentiment-bar';
+import { ReportArchivePanel } from '@/components/report-archive-panel';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -19,6 +20,7 @@ export default function MonitorPage() {
   const router = useRouter();
   const monitor = useMonitor();
   const [actionError, setActionError] = useState('');
+  const [tab, setTab] = useState<'live' | 'archive'>('live');
   const { settings, updateSettings } = monitor;
 
   const clearAll = async () => {
@@ -75,6 +77,7 @@ export default function MonitorPage() {
         <label className="text-xs space-y-1"><span className="text-muted-foreground">最高点回撤 %</span><Input type="number" min="0.5" max="50" step="0.1" value={settings.waveDrawback} onChange={(event) => updateSettings({ waveDrawback: Number(event.target.value) })} className="h-8" /></label>
         <label className="text-xs space-y-1"><span className="text-muted-foreground">巨量换手率 %</span><Input type="number" min="1" max="100" value={settings.waveTurnoverLimit} onChange={(event) => updateSettings({ waveTurnoverLimit: Number(event.target.value) })} className="h-8" /></label>
         <label className="text-xs space-y-1"><span className="text-muted-foreground">日内高点回落 %</span><Input type="number" min="0.5" max="30" step="0.1" value={settings.waveHighDrawback} onChange={(event) => updateSettings({ waveHighDrawback: Number(event.target.value) })} className="h-8" /></label>
+        <label className="text-xs space-y-1"><span className="text-muted-foreground">正 T 失效跌破 %</span><Input type="number" min="0.1" max="20" step="0.1" value={settings.tFailurePercent} onChange={(event) => updateSettings({ tFailurePercent: Number(event.target.value) })} className="h-8" /></label>
       </div>
       <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
         <label><input type="checkbox" className="mr-1 accent-blue-500" checked={settings.heartbeatEnabled} onChange={(event) => updateSettings({ heartbeatEnabled: event.target.checked })} />09:15 盘前心跳</label>
@@ -88,10 +91,13 @@ export default function MonitorPage() {
     {(monitor.error || actionError) && <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">{actionError || monitor.error}</div>}
     {monitor.errors.length > 0 && <div className="rounded-md border border-amber-500/30 p-3 text-xs text-amber-500">{monitor.errors.map((item) => <div key={item}>{item}</div>)}</div>}
 
-    <div className="grid grid-cols-1 xl:grid-cols-[380px_minmax(0,1fr)] gap-3 min-h-[560px]">
-      <StockPoolList stocks={monitor.pool} selectedStock={null} onSelectStock={() => undefined} onRefresh={() => void monitor.refreshStockPool()} refreshing={monitor.running} onAddStock={(stock) => monitor.addStock(stock.code, stock.name, stock.market)} onRemoveStock={monitor.removeStock} onClearAll={() => void clearAll()} onSaveWave={monitor.updateWave} />
-      <div className="min-h-[560px]"><AlertPanel alerts={monitor.alerts} totalAlerts={monitor.totalAlertCount} /></div>
-    </div>
-    <div className="flex justify-end"><Button variant="ghost" size="sm" disabled={!monitor.alerts.length} onClick={() => void monitor.clearAlerts()}><Trash2 className="h-3.5 w-3.5" />清空历史预警</Button></div>
+    <div className="flex gap-1 border-b border-border/60"><Button variant={tab === 'live' ? 'default' : 'ghost'} size="sm" onClick={() => setTab('live')}>实时监控</Button><Button variant={tab === 'archive' ? 'default' : 'ghost'} size="sm" onClick={() => setTab('archive')}>历史战报与预警归档</Button></div>
+    {tab === 'live' ? <>
+      <div className="grid grid-cols-1 xl:grid-cols-[380px_minmax(0,1fr)] gap-3 min-h-[560px]">
+        <StockPoolList stocks={monitor.pool} selectedStock={null} onSelectStock={() => undefined} onRefresh={() => void monitor.refreshStockPool()} refreshing={monitor.running} onAddStock={(stock) => monitor.addStock(stock.code, stock.name, stock.market)} onRemoveStock={monitor.removeStock} onClearAll={() => void clearAll()} onSaveWave={monitor.updateWave} />
+        <div className="min-h-[560px]"><AlertPanel alerts={monitor.alerts} totalAlerts={monitor.totalAlertCount} /></div>
+      </div>
+      <div className="flex justify-end"><Button variant="ghost" size="sm" disabled={!monitor.alerts.length} onClick={() => void monitor.clearAlerts()}><Trash2 className="h-3.5 w-3.5" />清空当前预警</Button></div>
+    </> : <ReportArchivePanel />}
   </div>;
 }

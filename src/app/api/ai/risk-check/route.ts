@@ -1,91 +1,54 @@
-import { Config, HeaderUtils, SearchClient } from 'coze-coding-dev-sdk';
-import { getNotifyConfig } from '@/lib/notify-config';
+import { NextRequest, NextResponse } from 'next/server';
+import { getRiskAssessment, streamDeepSeekRiskSummary } from '@/lib/risk-check';
 
+export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
-interface SearchItem { title: string; url?: string; snippet?: string; site_name?: string; publish_time?: string }
-interface RiskRequest { code?: string; name?: string }
+interface RiskRequest { code?: string; name?: string; fullCode?: string }
 
-function jsonError(error: string, status: number, configureUrl?: string) {
-  return Response.json({ success: false, error, configureUrl }, { status });
+function encode(payload: object): Uint8Array {
+  return new TextEncoder().encode(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-export async function POST(request: Request) {
-  const { code, name } = await request.json().catch(() => ({})) as RiskRequest;
-  if (!code || !name) return jsonError('缺少股票代码或名称', 400);
-  const config = getNotifyConfig();
-  if (!config.deepSeekKey) return jsonError('尚未配置 DeepSeek API Key，请前往通知与 AI 配置中心完成配置', 400, '/notify');
+export async function POST(request: NextRequest): Promise<Response> {
+  let body: RiskRequest;
+  try { body = await request.json() as RiskRequest; }
+  catch { return NextResponse.json({ success: false, error: '请求 JSON 格式无效' }, { status: 400 }); }
+  const code = (body.code || body.fullCode?.replace(/^(SH|SZ|BJ)/i, '') || '').trim();
+  const name = body.name?.trim();
+  if (!code || !name) return NextResponse.json({ success: false, error: '请提供股票代码与名称' }, { status: 400 });
 
-  let items: SearchItem[] = [];
-  try {
-    const client = new SearchClient(new Config({ timeout: 20000 }), HeaderUtils.extractForwardHeaders(request.headers));
-    const response = await client.advancedSearch(`${name} ${code} 减持 业绩预亏 公告 风险`, {
-      count: 10, timeRange: '3m', needContent: false, needSummary: false,
-    });
-    items = (response.web_items || []).filter((item) => item.title).slice(0, 10).map((item) => ({
-      title: item.title, url: item.url, snippet: item.snippet?.slice(0, 500), site_name: item.site_name, publish_time: item.publish_time,
-    }));
-  } catch (error) {
-    return jsonError(`公开新闻检索失败：${error instanceof Error ? error.message : '搜索服务不可用'}`, 502);
-  }
-  if (!items.length) return jsonError('近期公开新闻与公告检索无结果，无法据此生成风险简评', 404);
-
-  const material = items.map((item, index) => `${index + 1}. 标题：${item.title}\n来源：${item.site_name || '公开网页'} ${item.publish_time || ''}\n摘要：${item.snippet || '无摘要'}\n链接：${item.url || '无'}`).join('\n\n');
-  let upstream: Response;
-  try {
-    upstream = await fetch(`${config.deepSeekBaseUrl.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.deepSeekKey}` },
-      body: JSON.stringify({
-        model: 'deepseek-chat', stream: true, temperature: 0.1,
-        messages: [
-          { role: 'system', content: '你是证券公开信息风险整理助手。只能依据用户给出的新闻和公告材料提炼事实风险。严格输出恰好3条简短风险点，分别优先排查近期减持、业绩预亏或经营暴雷、纯蹭概念但无实际业绩。材料不足时必须写“现有材料未证实”，不得编造，不得输出任何买卖建议、目标价、仓位建议或涨跌预测。每条注明对应材料序号。' },
-          { role: 'user', content: `请整理 ${name}（${code}）的3条核心风险点。仅使用以下材料：\n\n${material}` },
-        ],
-      }),
-      signal: AbortSignal.timeout(60000), cache: 'no-store',
-    });
-  } catch (error) {
-    return jsonError(`DeepSeek 请求失败：${error instanceof Error ? error.message : '网络不可用'}`, 502);
-  }
-  if (!upstream.ok || !upstream.body) {
-    const detail = (await upstream.text()).slice(0, 500);
-    return jsonError(`DeepSeek 返回 HTTP ${upstream.status}：${detail}`, 502);
-  }
-
-  const encoder = new TextEncoder();
+  const assessment = await getRiskAssessment(code, name, request.headers);
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const send = (value: unknown) => controller.enqueue(encoder.encode(`data: ${JSON.stringify(value)}\n\n`));
-      send({ sources: items });
-      const reader = upstream.body!.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const line of lines) {
-            if (!line.startsWith('data:')) continue;
-            const payload = line.slice(5).trim();
-            if (!payload || payload === '[DONE]') continue;
-            try {
-              const parsed = JSON.parse(payload) as { choices?: Array<{ delta?: { content?: string } }> };
-              const content = parsed.choices?.[0]?.delta?.content;
-              if (content) send({ content });
-            } catch { /* 忽略上游心跳或非 JSON 数据行 */ }
-          }
+        controller.enqueue(encode({ type: 'sources', sources: assessment.materials, warnings: assessment.warnings }));
+        controller.enqueue(encode({ type: 'local', risks: assessment.risks }));
+        if (assessment.materials.length === 0) {
+          controller.enqueue(encode({ type: 'delta', text: '近期公开渠道未抓取到新的公告或新闻标题。本地规则没有可扫描材料，不代表没有风险，请稍后重试或前往交易所公告页核验。' }));
+        } else if (assessment.risks.length === 0) {
+          controller.enqueue(encode({ type: 'delta', text: `已扫描 ${assessment.materials.length} 条真实标题，本地规则未命中指定高危关键词。` }));
+        } else {
+          controller.enqueue(encode({ type: 'delta', text: `本地规则在真实标题中命中 ${assessment.risks.length} 项风险标签，请打开对应原始材料核实。` }));
         }
-        send({ done: true });
+        if (assessment.deepSeekConfigured && assessment.materials.length > 0) {
+          controller.enqueue(encode({ type: 'delta', text: '\n\nDeepSeek 补充摘要：\n' }));
+          try {
+            await streamDeepSeekRiskSummary(assessment, code, name, {
+              onDelta: (text) => controller.enqueue(encode({ type: 'delta', text })),
+            });
+          } catch (error) {
+            controller.enqueue(encode({ type: 'warning', message: `DeepSeek 摘要失败：${error instanceof Error ? error.message : '未知错误'}；上方本地规则结果仍然有效。` }));
+          }
+        } else if (!assessment.deepSeekConfigured) {
+          controller.enqueue(encode({ type: 'warning', message: '未配置 DeepSeek，本次已完成免费本地规则排雷；配置有效 Key 后可叠加模型摘要。' }));
+        }
+        controller.enqueue(encode({ type: 'done', aiUsed: assessment.deepSeekConfigured && assessment.materials.length > 0 }));
       } catch (error) {
-        send({ error: error instanceof Error ? error.message : 'DeepSeek 流式读取中断' });
-      } finally {
-        controller.close();
-      }
+        controller.enqueue(encode({ type: 'error', message: error instanceof Error ? error.message : '排雷处理失败' }));
+      } finally { controller.close(); }
     },
   });
-  return new Response(stream, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive' } });
+  return new Response(stream, { headers: { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' } });
 }

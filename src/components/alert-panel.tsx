@@ -15,6 +15,7 @@ const config: Record<AlertType, { icon: typeof Activity; className: string }> = 
   wave_trailing: { icon: ArrowUpFromLine, className: 'text-amber-500 bg-amber-500/10 border-amber-500/30' },
   wave_breakdown: { icon: ArrowDownToLine, className: 'text-green-500 bg-green-500/10 border-green-500/30' },
   wave_churn: { icon: Activity, className: 'text-orange-500 bg-orange-500/10 border-orange-500/30' },
+  t_failure: { icon: ArrowDownToLine, className: 'text-destructive bg-destructive/10 border-destructive/30' },
 };
 
 export function AlertPanel({ alerts, totalAlerts }: { alerts: AlertItem[]; totalAlerts: number }) {

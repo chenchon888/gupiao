@@ -157,6 +157,9 @@ export interface WaveMonitorConfig {
   costPrice?: number;
   highestPrice?: number;
   highestAt?: string;
+  todayBoughtT?: boolean;
+  tBuyPrice?: number;
+  tBuyDate?: string;
 }
 
 // 股票池项（所有行情数值均来自真实接口）
@@ -178,10 +181,11 @@ export interface StockPoolItem {
   updateTime: string;
   themes: ThemeTag[];
   wave?: WaveMonitorConfig;
+  tTrade?: { date: string; executed: boolean; buyPrice?: number };
 }
 
 // 预警类型
-export type AlertType = 'volume_surge' | 'vwap_low' | 'vwap_high' | 'wave_support' | 'wave_trailing' | 'wave_breakdown' | 'wave_churn';
+export type AlertType = 'volume_surge' | 'vwap_low' | 'vwap_high' | 'wave_support' | 'wave_trailing' | 'wave_breakdown' | 'wave_churn' | 't_failure';
 
 // ====== 市场事件日历 ======
 

@@ -37,6 +37,30 @@ function WaveEditor({ stock, onSave }: { stock: StockPoolItem; onSave: (wave: Wa
     <div className="flex items-center justify-between gap-2 text-[11px]"><span className="flex items-center gap-1 text-blue-400"><TrendingUp className="h-3 w-3" />多日趋势波段（独立于做 T）</span><label className="flex items-center gap-1"><input type="checkbox" checked={enabled} onChange={(event) => { setEnabled(event.target.checked); void save(event.target.checked); }} className="accent-blue-500" />启用</label></div>
     {enabled && <div className="flex items-end gap-2"><label className="text-[10px] text-muted-foreground">成本价（可选）<Input type="number" min="0" step="0.001" value={cost} onChange={(event) => setCost(event.target.value)} className="mt-1 h-7 text-xs" placeholder="留空不启用成本保护" /></label><Button size="sm" variant="outline" className="h-7 px-2" disabled={saving} onClick={() => void save()}><Save className="h-3 w-3" />保存</Button></div>}
     {stock.wave?.highestPrice ? <div className="text-[10px] text-muted-foreground">监控后最高 {stock.wave.highestPrice.toFixed(3)} · {stock.wave.highestAt ? new Date(stock.wave.highestAt).toLocaleString('zh-CN') : '--'}</div> : null}
+    <TTradeEditor stock={stock} />
+  </div>;
+}
+
+function TTradeEditor({ stock }: { stock: StockPoolItem }) {
+  const [executed, setExecuted] = useState(Boolean(stock.tTrade?.executed));
+  const [price, setPrice] = useState(stock.tTrade?.buyPrice?.toString() || '');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { setExecuted(Boolean(stock.tTrade?.executed)); setPrice(stock.tTrade?.buyPrice?.toString() || ''); }, [stock.tTrade?.buyPrice, stock.tTrade?.executed]);
+  const save = async (nextExecuted = executed) => {
+    const buyPrice = Number(price);
+    if (nextExecuted && (!Number.isFinite(buyPrice) || buyPrice <= 0)) { setError('请先填写有效低吸参考价'); return; }
+    setSaving(true); setError('');
+    try {
+      const response = await fetch('/api/monitor/stocks', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ fullCode: stock.fullCode, tTrade: { executed: nextExecuted, buyPrice: nextExecuted ? buyPrice : 0 } }) });
+      const json = await response.json() as { success: boolean; error?: string };
+      if (!response.ok || !json.success) throw new Error(json.error || '正 T 状态保存失败');
+    } catch (reason) { setError(reason instanceof Error ? reason.message : '保存失败'); }
+    finally { setSaving(false); }
+  };
+  return <div className="border-t border-border/40 pt-2">
+    <div className="flex flex-wrap items-end gap-2"><label className="flex h-7 items-center gap-1 text-[11px]"><input type="checkbox" checked={executed} onChange={(event) => { setExecuted(event.target.checked); void save(event.target.checked); }} className="accent-amber-500" />今日已执行正 T 低吸</label><Input aria-label="正T低吸参考价" type="number" min="0" step="0.001" value={price} onChange={(event) => setPrice(event.target.value)} placeholder="低吸参考价" className="h-7 w-28 text-xs" /><Button size="sm" variant="outline" className="h-7 px-2" disabled={saving} onClick={() => void save()}><Save className="h-3 w-3" />保存正 T</Button></div>
+    {error && <p className="mt-1 text-[10px] text-destructive">{error}</p>}
   </div>;
 }
 

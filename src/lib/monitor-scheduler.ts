@@ -3,7 +3,12 @@ import path from 'node:path';
 import type { AlertItem, StockPoolItem } from '@/types/stock';
 import { DEFAULT_MONITOR_SETTINGS, evaluateStockSignal, getMarketStatus, isOpeningNoise, isTradingTime, type MonitorSettings } from '@/lib/monitor-api';
 import { getRealKLine, getRealMinuteData, getRealQuote, type RealQuoteData } from '@/lib/real-stock-api';
-import { sendMarkdownMessage, sendStockAlert } from '@/lib/dingtalk';
+import { sendMarkdownMessage } from '@/lib/dingtalk';
+import { archiveAlert, archiveReport } from '@/lib/report-archive';
+import { readAuctionWatch, replaceCloseReportWatch } from '@/lib/auction-watch';
+import { runWeeklyBackup } from '@/lib/local-backup';
+import { getAutomaticRiskSummary } from '@/lib/risk-check';
+import { getNotifyConfig } from '@/lib/notify-config';
 import { readMonitorStocks, writeJsonAtomic, writeMonitorStocks, type MonitorStockRecord } from '@/lib/monitor-store';
 import { isAShareTradingDay, shanghaiDateKey } from '@/lib/a-share';
 import { QUANT_STRATEGIES, scanQuantMarket, type QuantScanItem, type QuantStrategyKey } from '@/lib/quant-api';
@@ -28,6 +33,8 @@ export interface MonitorServerState {
   startedAt: string | null;
   taskRuns: Record<string, string>;
   lastTaskMessage: string;
+  consecutiveFailureRounds: number;
+  connectionAlertActive: boolean;
 }
 
 interface SchedulerSingleton {
@@ -45,7 +52,7 @@ function defaultState(): MonitorServerState {
     version: 1, monitoring: true, settings: { ...DEFAULT_MONITOR_SETTINGS }, alerts: [],
     lastScanAt: null, lastScanStatus: 'idle', lastScanMessage: '服务端调度器已就绪，等待交易时段',
     lastPool: [], lastScannedCount: 0, lastErrors: [], cooldowns: {}, startedAt: new Date().toISOString(),
-    taskRuns: {}, lastTaskMessage: '定时任务等待交易日触发',
+    taskRuns: {}, lastTaskMessage: '定时任务等待交易日触发', consecutiveFailureRounds: 0, connectionAlertActive: false,
   };
 }
 
@@ -60,6 +67,7 @@ async function loadState(): Promise<MonitorServerState> {
       lastPool: [], lastErrors: [], cooldowns: saved.cooldowns || {}, startedAt: initial.startedAt,
       taskRuns: saved.taskRuns || {}, lastTaskMessage: saved.lastTaskMessage || initial.lastTaskMessage,
       lastScanStatus: 'idle', lastScanMessage: '服务已重启，等待下一次服务端扫描',
+      consecutiveFailureRounds: 0, connectionAlertActive: false,
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('[Monitor] 状态文件读取失败，将使用默认配置', error);
@@ -157,6 +165,32 @@ function reportLines(stocks: QuantScanItem[]): string {
   return stocks.map((stock, index) => `${index + 1}. **${stock.name}（${stock.code}）**｜¥${stock.price.toFixed(2)}｜${stock.changePercent >= 0 ? '+' : ''}${stock.changePercent.toFixed(2)}%｜VWAP ${stock.vwap.toFixed(2)}`).join('\n');
 }
 
+async function automaticRisk(code: string, name: string): Promise<string> {
+  if (!getNotifyConfig().deepSeekAutoEnabled) return '';
+  try { return await getAutomaticRiskSummary(code, name); }
+  catch (error) { console.warn('[RiskCheck] 自动摘要跳过', error instanceof Error ? error.message : error); return ''; }
+}
+
+async function appendReportRisk(content: string, stocks: Array<{ code: string; name: string }>): Promise<string> {
+  let result = content;
+  for (const stock of stocks.slice(0, 5)) {
+    const summary = await automaticRisk(stock.code, stock.name);
+    if (summary) result += `\n\n**${stock.name} 排雷摘要**\n${summary}`;
+  }
+  return result;
+}
+
+async function deliverAlert(alert: AlertItem): Promise<boolean> {
+  const summary = await automaticRisk(alert.code, alert.name);
+  const content = `### ${alert.name}（${alert.code}）\n\n**${alert.typeLabel}**\n\n- 现价：**${alert.price.toFixed(2)}**（${alert.changePercent >= 0 ? '+' : ''}${alert.changePercent.toFixed(2)}%）\n- VWAP：${alert.vwap.toFixed(2)}（${alert.aboveVwap ? '上方' : '下方'}）\n- 信号：${alert.targetRange}\n- 时间：${alert.timestampStr}${summary ? `\n\n**AI 排雷摘要**\n${summary}` : ''}\n\n> 真实监控信号，不构成投资建议`;
+  return sendMarkdownMessage(alert.typeLabel, content);
+}
+
+async function deliverReport(type: 'heartbeat' | 'auction' | 'tail-report' | 'close-report', title: string, content: string): Promise<void> {
+  await sendMarkdownMessage(title, content);
+  await archiveReport(type, title, content);
+}
+
 export async function runMonitorScan(force = false): Promise<MonitorServerState> {
   const singleton = getSingleton();
   if (singleton.running) return singleton.state;
@@ -184,6 +218,13 @@ export async function runMonitorScan(force = false): Promise<MonitorServerState>
         alerts.push(...evaluateStockSignal(stock, quote, minutes, singleton.state.settings));
         const wave = await evaluateWaveSignals(stock, quote, minutes, singleton.state.settings, new Date());
         alerts.push(...wave.alerts);
+        const tBuyPrice = stock.tTrade?.buyPrice;
+        if (stock.tTrade?.executed && stock.tTrade.date === shanghaiDateKey() && typeof tBuyPrice === 'number' && tBuyPrice > 0 && latestMinute) {
+          const drop = (tBuyPrice - latestMinute.price) / tBuyPrice * 100;
+          if (drop > singleton.state.settings.tFailurePercent && latestMinute.price < latestMinute.avgPrice) {
+            alerts.push(createWaveAlert(stock, quote, minutes, 't_failure', '做 T 失效提醒', `正 T 低吸价 ${tBuyPrice.toFixed(2)}，现价继续跌破 ${drop.toFixed(2)}% 且未站回 VWAP；尾盘择机剔除多买仓位，防止被动补仓`));
+          }
+        }
         if (wave.highestChanged && stock.wave) {
           stock.wave.highestPrice = Math.max(stock.wave.highestPrice || 0, quote.price);
           stock.wave.highestAt = new Date().toISOString();
@@ -197,8 +238,9 @@ export async function runMonitorScan(force = false): Promise<MonitorServerState>
     const fresh = alerts.filter((alert) => (singleton.state.cooldowns[`${alert.fullCode}:${alert.type}`] || 0) <= now);
     for (const alert of fresh) {
       singleton.state.cooldowns[`${alert.fullCode}:${alert.type}`] = now + 15 * 60_000;
+      await archiveAlert(alert);
       if (singleton.state.settings.dingtalkEnabled) {
-        const delivered = await sendStockAlert(alert);
+        const delivered = await deliverAlert(alert);
         if (!delivered) errors.push(`${alert.fullCode} ${alert.name}：钉钉推送失败，请检查服务端配置`);
       }
     }
@@ -207,8 +249,22 @@ export async function runMonitorScan(force = false): Promise<MonitorServerState>
     singleton.state.lastPool = pool;
     singleton.state.lastScannedCount = stocks.length;
     singleton.state.lastErrors = errors;
-    singleton.state.lastScanStatus = errors.length && !stocks.length ? 'error' : 'success';
+    const allFailed = stocks.length > 0 && pool.length === 0 && errors.length >= stocks.length;
+    singleton.state.lastScanStatus = allFailed ? 'error' : 'success';
     singleton.state.lastScanMessage = stocks.length ? `服务端已扫描 ${stocks.length} 只，新增 ${fresh.length} 条预警${errors.length ? `，${errors.length} 项失败` : ''}` : '监控股票池为空，请添加股票或 ETF';
+    if (isTradingTime()) {
+      if (allFailed) {
+        singleton.state.consecutiveFailureRounds += 1;
+        if (singleton.state.consecutiveFailureRounds >= 3 && !singleton.state.connectionAlertActive && singleton.state.settings.dingtalkEnabled) {
+          await sendMarkdownMessage('行情接口异常', `### 行情接口异常\n\n连续 ${singleton.state.consecutiveFailureRounds} 轮全部抓数失败，已暂停重复告警。\n\n${errors.slice(0, 3).join('\n')}`);
+          singleton.state.connectionAlertActive = true;
+        }
+      } else if (pool.length > 0) {
+        if (singleton.state.connectionAlertActive && singleton.state.settings.dingtalkEnabled) await sendMarkdownMessage('接口已恢复', '### 行情接口已恢复\n\n本轮真实行情抓取成功，监控继续运行。');
+        singleton.state.consecutiveFailureRounds = 0;
+        singleton.state.connectionAlertActive = false;
+      }
+    }
   } catch (error) {
     singleton.state.lastScanStatus = 'error';
     singleton.state.lastScanMessage = error instanceof Error ? error.message : '服务端扫描失败';
@@ -243,6 +299,7 @@ export async function updateMonitorConfig(input: { monitoring?: boolean; setting
       waveTurnoverLimit: next.waveTurnoverLimit, waveHighDrawback: next.waveHighDrawback,
       heartbeatEnabled: Boolean(next.heartbeatEnabled), auctionReportEnabled: Boolean(next.auctionReportEnabled),
       tailReportEnabled: Boolean(next.tailReportEnabled), closeReportEnabled: Boolean(next.closeReportEnabled),
+      tFailurePercent: Math.min(20, Math.max(0.1, next.tFailurePercent || 1)),
     };
   }
   singleton.state.lastScanMessage = singleton.state.monitoring ? '配置已保存到服务端，下一分钟自动生效' : '服务端监控已暂停，配置已保存';
@@ -275,26 +332,35 @@ async function runScheduledTasks(): Promise<void> {
       const quote = await getRealQuote('SH000001');
       const ok = quote.price > 0;
       const message = `哨兵在线｜监控 ${stocks.length} 只｜行情源${ok ? '正常' : '异常'}`;
-      await sendMarkdownMessage('盘前哨兵心跳', `### ${message}\n\n${date} 09:15\n\n> 后台调度器运行中`);
+      await deliverReport('heartbeat', '盘前哨兵心跳', `### ${message}\n\n${date} 09:15\n\n> 后台调度器运行中`);
       return message;
     }],
     ['auction', singleton.state.settings.auctionReportEnabled && minutes === 565 && seconds >= 30 && due('auction'), async () => {
-      const stocks = await readMonitorStocks();
-      const matches: string[] = [];
-      for (const stock of stocks) {
+      const [monitorStocks, watchStocks] = await Promise.all([readMonitorStocks(), readAuctionWatch()]);
+      const candidates = new Map<string, { fullCode: string; code: string; name: string; sources: Set<string> }>();
+      for (const stock of monitorStocks) candidates.set(stock.fullCode, { fullCode: stock.fullCode, code: stock.code, name: stock.name, sources: new Set(['主力监控池']) });
+      for (const stock of watchStocks) {
+        const existing = candidates.get(stock.fullCode);
+        if (existing) existing.sources.add(stock.source);
+        else candidates.set(stock.fullCode, { fullCode: stock.fullCode, code: stock.code, name: stock.name, sources: new Set([stock.source]) });
+      }
+      const matches: Array<{ code: string; name: string; line: string }> = [];
+      for (const stock of candidates.values()) {
         const quote = await getRealQuote(stock.fullCode);
         if (quote.changePercent >= 0.5 && quote.changePercent <= 3 && (quote.amount > 5_000_000 || quote.volumeRatio > 2.5)) {
-          matches.push(`**${stock.name}（${stock.code}）**｜高开 ${quote.changePercent.toFixed(2)}%｜竞价成交额 ${(quote.amount / 10000).toFixed(0)} 万｜量比 ${quote.volumeRatio.toFixed(2)}`);
+          matches.push({ code: stock.code, name: stock.name, line: `**${stock.name}（${stock.code}）**｜${Array.from(stock.sources).join('+')}｜高开 ${quote.changePercent.toFixed(2)}%｜竞价成交额 ${(quote.amount / 10000).toFixed(0)} 万｜量比 ${quote.volumeRatio.toFixed(2)}` });
         }
       }
-      await sendMarkdownMessage('竞价战报', `### 集合竞价筛选\n\n${matches.length ? matches.join('\n\n') : '监控池暂无符合高开与活跃度条件的标的'}\n\n> 仅为真实行情筛选，不构成投资建议`);
-      return `竞价战报完成，命中 ${matches.length} 只`;
+      let content = `### 集合竞价筛选\n\n${matches.length ? matches.map((item) => item.line).join('\n\n') : '主力监控池与次日观察池暂无符合高开与活跃度条件的标的'}\n\n> 仅为真实行情筛选，不构成投资建议`;
+      content = await appendReportRisk(content, matches);
+      await deliverReport('auction', '竞价战报', content);
+      return `竞价战报完成，扫描 ${candidates.size} 只，命中 ${matches.length} 只`;
     }],
     ['tail-report', singleton.state.settings.tailReportEnabled && minutes === 875 && due('tail-report'), async () => {
       const result = await scanPreset('tail_sniper');
       const stocks = result.stocks.filter((stock) => stock.aboveVwap).slice(0, 5);
       await trackStrategyResults('tail_sniper', stocks, date);
-      await sendMarkdownMessage('尾盘狙击战报', `### 尾盘 2:30 狙击 TOP5\n\n${stocks.length ? reportLines(stocks) : '暂无同时满足策略并站稳 VWAP 的标的'}${result.errors.length ? `\n\n复核警告 ${result.errors.length} 项` : ''}\n\n> 仅为真实行情筛选，不构成投资建议`);
+      await deliverReport('tail-report', '尾盘狙击战报', `### 尾盘 2:30 狙击 TOP5\n\n${stocks.length ? reportLines(stocks) : '暂无同时满足策略并站稳 VWAP 的标的'}${result.errors.length ? `\n\n复核警告 ${result.errors.length} 项` : ''}\n\n> 仅为真实行情筛选，不构成投资建议`);
       return `尾盘战报完成，推送 ${stocks.length} 只`;
     }],
     ['close-report', singleton.state.settings.closeReportEnabled && minutes === 905 && due('close-report'), async () => {
@@ -304,10 +370,16 @@ async function runScheduledTasks(): Promise<void> {
       const negativeStocks = firstNegative.stocks.slice(0, 10);
       await trackStrategyResults('dawn', dawnStocks, date);
       await trackStrategyResults('first_yin', negativeStocks, date);
-      await sendMarkdownMessage('盘后复盘池', `### 主板破晓\n\n${dawnStocks.length ? reportLines(dawnStocks) : '暂无候选'}\n\n### 涨停首阴低吸\n\n${negativeStocks.length ? reportLines(negativeStocks) : '暂无候选'}\n\n> 数据来自真实行情与历史 K 线，不构成投资建议`);
-      return `盘后复盘完成，破晓 ${dawnStocks.length} 只，首阴 ${negativeStocks.length} 只`;
+      const combined = [...dawnStocks, ...negativeStocks].filter((stock, index, all) => all.findIndex((candidate) => candidate.fullCode === stock.fullCode) === index).slice(0, 10);
+      await replaceCloseReportWatch(combined, date);
+      await deliverReport('close-report', '盘后复盘池', `### 主板破晓\n\n${dawnStocks.length ? reportLines(dawnStocks) : '暂无候选'}\n\n### 涨停首阴低吸\n\n${negativeStocks.length ? reportLines(negativeStocks) : '暂无候选'}\n\n> 前 ${combined.length} 只已流转到次日竞价观察池；数据来自真实行情与历史 K 线，不构成投资建议`);
+      return `盘后复盘完成，破晓 ${dawnStocks.length} 只，首阴 ${negativeStocks.length} 只，观察池 ${combined.length} 只`;
     }],
     ['strategy-settle', minutes === 910 && due('strategy-settle'), async () => `策略前向结算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
+    ['weekly-backup', new Date(`${date}T12:00:00+08:00`).getUTCDay() === 5 && minutes === 930 && due('weekly-backup'), async () => {
+      const result = await runWeeklyBackup(date);
+      return `周五自动备份完成：${result.copied.length} 个文件，目录 ${result.directory}`;
+    }],
   ];
   const job = jobs.find(([, active]) => active);
   if (!job) return;

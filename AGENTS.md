@@ -171,16 +171,21 @@ StockAI 是一个专业的股票数据分析工具网页应用，支持A股、�
 
 ### 11. 配置中心、AI 排雷与定时任务
 - `/notify` 与 `notify-config.ts` 将钉钉和 DeepSeek 配置保存到 `.notify-config.json`，分字段优先于环境变量并热生效；敏感值只可脱敏回显
-- `/api/ai/risk-check` 先检索真实公开材料，再调用 DeepSeek 流式生成 3 条风险点，不预测涨跌或提供买卖建议
+- `/api/ai/risk-check` 使用东方财富公告、新浪公告与可选 Web Search 的真实标题，本地关键词规则在无 Key 或模型失败时仍返回；有效 DeepSeek 仅以 25 秒超时流式叠加摘要，不预测涨跌或提供买卖建议
+- `/api/notify/deepseek` 连通性测试与自动卡片摘要共用 Base URL 规范化和错误分类；自动摘要默认 20 次/日，手动排雷不占该额度
 - `a-share.ts` 维护可扩展休市表；`monitor-scheduler.ts` 执行心跳、竞价/尾盘/盘后战报及策略结算，同日防重
+- `.auction-watch.json` 保存两交易日竞价观察池；`.report-archive.json` 保存 30 天真实战报和预警；周五 15:30 备份到 `backups/YYYY-MM-DD/` 并保留 8 次
+- 行情连续三轮全失败才告警，恢复后只发一条；做 T 失效信号按真实价格、低吸价和 VWAP 计算
 - `.strategy-tracker.json` 保存策略前向账本，T+1/T+3 仅按真实日 K 结算
 - `market-sentiment.ts` 的指数分时参考线使用真实分钟指数点位累计均值，禁止用指数成交额除以成交量
 
 ### 12. 模拟盘纪律与 Windows 守护
 - 模拟账户版本 5 保存半仓止盈、时间止损阈值；持仓记录首次建仓、部分止盈、保本保护和 MA5 状态
 - 底仓保本只允许在部分卖出后执行，止损线使用含费保本卖出价；MA5 提醒只使用真实日 K
+- `position-calculator.tsx` 仅按输入资金和 A 股 100 股整手规则计算，不生成行情或交易记录
 - `scripts/start-win.bat` 调用 `scripts/windows-supervisor.cjs`，后者实际运行 `node dist\\server.js`；异常退出 5 秒重启
 - Windows 日志按天写入 `logs/app-YYYY-MM-DD.log`，启动及零点清理七天前日志；隐藏启动仍经由同一守护链路
+- `install-autostart-win.bat` / `uninstall-autostart-win.bat` 管理当前用户 Run 注册项；`/api/system/network` 本地生成 SVG 二维码，不调用外网二维码服务
 
 ## 数据来源说明
 - 腾讯财经：真实单股/批量行情、日周月 K、当日分钟累计成交量和成交额、股票搜索；日 K 受限时切换新浪真实 K 线并按周/月聚合
@@ -191,7 +196,7 @@ StockAI 是一个专业的股票数据分析工具网页应用，支持A股、�
 - 钉钉只读取服务端 `DINGTALK_WEBHOOK` / `DINGTALK_SECRET`，严禁写入客户端环境变量或源码
 
 ## 量化选股与模拟交易
-- `quant-api.ts` 提供主板破晓、尾盘 2:30 狙击、涨停首阴低吸、均线黏合起爆四套参数化策略
+- `quant-api.ts` 提供主板破晓、半路起爆、尾盘狙击、涨停首阴、均线黏合、午盘回踩和红利避风港七套参数化策略；红利策略使用真实区间涨幅、波动率、估值和行业，不伪造股息率
 - 全市场真实快照初筛后，按策略使用真实日 K、VWAP、量比和上市日期复核；单股复核失败明确列出并跳过
 - `use-sim-trading.ts` 默认佣金万 0.854、最低 1 元，可切换万 2.5、最低 5 元；卖出印花税 0.05%，双边过户费 0.001%
 - 买入理由必填，默认止损 -5%、移动止盈 +8%；T+1、整手交易、费用明细和保本卖出价均在本地账户执行
