@@ -376,6 +376,7 @@ async function runScheduledTasks(): Promise<void> {
       return `盘后复盘完成，破晓 ${dawnStocks.length} 只，首阴 ${negativeStocks.length} 只，观察池 ${combined.length} 只`;
     }],
     ['strategy-settle', minutes === 910 && due('strategy-settle'), async () => `策略前向结算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
+    ['strategy-settle-retry', minutes === 930 && due('strategy-settle-retry'), async () => `15:30 到期记录二次补算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
     ['weekly-backup', new Date(`${date}T12:00:00+08:00`).getUTCDay() === 5 && minutes === 930 && due('weekly-backup'), async () => {
       const result = await runWeeklyBackup(date);
       return `周五自动备份完成：${result.copied.length} 个文件，目录 ${result.directory}`;

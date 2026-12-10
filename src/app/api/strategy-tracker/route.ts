@@ -14,7 +14,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json() as { action?: string; strategy?: string; code?: string; fullCode?: string; name?: string; price?: number; entryDate?: string };
+    const body = await request.json() as { action?: string; strategy?: string; code?: string; fullCode?: string; name?: string; price?: number; entryDate?: string; industry?: string; changePercent?: number; turnoverRate?: number; qualityScore?: number; marketSentiment?: 'red' | 'yellow' | 'green' };
     if (body.action === 'settle') {
       const changed = await settleStrategyTracker(shanghaiDateKey());
       return NextResponse.json({ success: true, data: await getStrategyTracker(), changed });
@@ -22,7 +22,8 @@ export async function POST(request: Request) {
     if (!body.strategy || !body.code || !body.fullCode || !body.name || !Number.isFinite(body.price) || Number(body.price) <= 0) {
       return NextResponse.json({ success: false, error: '请提供策略、股票与真实入选价' }, { status: 400 });
     }
-    const added = await trackStrategyResults(body.strategy, [{ code: body.code, fullCode: body.fullCode, name: body.name, price: Number(body.price) }], body.entryDate || shanghaiDateKey());
+    if (body.marketSentiment && !['red', 'yellow', 'green'].includes(body.marketSentiment)) return NextResponse.json({ success: false, error: '大盘情绪状态无效' }, { status: 400 });
+    const added = await trackStrategyResults(body.strategy, [{ code: body.code, fullCode: body.fullCode, name: body.name, price: Number(body.price), industry: body.industry, changePercent: body.changePercent, turnoverRate: body.turnoverRate, qualityScore: body.qualityScore }], body.entryDate || shanghaiDateKey(), body.marketSentiment);
     return NextResponse.json({ success: true, added, data: await getStrategyTracker(), message: added ? '已纳入前向追踪' : '该股票当日已在此策略账本中' });
   } catch (error) {
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : '策略追踪保存失败' }, { status: 500 });

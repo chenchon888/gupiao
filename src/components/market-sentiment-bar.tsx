@@ -8,7 +8,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import type { MarketSentiment } from '@/lib/market-sentiment';
 import { cn } from '@/lib/utils';
 
-export function MarketSentimentBar() {
+export function MarketSentimentBar({ onData }: { onData?: (data: MarketSentiment | null) => void }) {
   const [data, setData] = useState<MarketSentiment | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -18,10 +18,10 @@ export function MarketSentimentBar() {
       const response = await fetch('/api/market/sentiment', { cache: 'no-store' });
       const json = await response.json() as { success: boolean; data?: MarketSentiment; error?: string };
       if (!response.ok || !json.success || !json.data) throw new Error(json.error || '大盘情绪读取失败');
-      setData(json.data); setError('');
+      setData(json.data); onData?.(json.data); setError('');
     } catch (reason) { setError(reason instanceof Error ? reason.message : '大盘情绪读取失败'); }
     finally { setLoading(false); }
-  }, []);
+  }, [onData]);
   useEffect(() => { void load(); const timer = window.setInterval(() => void load(), 60_000); return () => window.clearInterval(timer); }, [load]);
   return <Card><CardContent className="flex flex-wrap items-center justify-between gap-3 p-3">
     <div className="flex flex-wrap items-center gap-3 text-xs">
