@@ -1,17 +1,38 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import { StockHeader } from '@/components/stock-header';
 import { StockQuoteCard } from '@/components/stock-quote-card';
-import { KLineChart } from '@/components/kline-chart';
-import { TechnicalIndicators } from '@/components/technical-indicators';
 import { FundamentalsPanel } from '@/components/fundamentals-panel';
 import { MarketOverviewPanel } from '@/components/market-overview-panel';
 import { WatchlistSidebar } from '@/components/watchlist-sidebar';
 import AppLayout from '@/components/app-layout';
 import type { SearchResult, StockQuote, KLineData, KLinePeriod, Fundamentals } from '@/types/stock';
-import { MoneyFlowPanel } from '@/components/money-flow-panel';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+
+// 图表依赖较重，按需加载以缩短首屏编译与初始包体积
+const KLineChart = dynamic(
+  () => import('@/components/kline-chart').then((mod) => mod.KLineChart),
+  {
+    ssr: false,
+    loading: () => <div className="h-[420px] animate-pulse rounded-lg bg-muted/40" />,
+  }
+);
+const TechnicalIndicators = dynamic(
+  () => import('@/components/technical-indicators').then((mod) => mod.TechnicalIndicators),
+  {
+    ssr: false,
+    loading: () => <div className="h-[360px] animate-pulse rounded-lg bg-muted/40" />,
+  }
+);
+const MoneyFlowPanel = dynamic(
+  () => import('@/components/money-flow-panel').then((mod) => mod.MoneyFlowPanel),
+  {
+    ssr: false,
+    loading: () => <div className="h-[260px] animate-pulse rounded-lg bg-muted/40" />,
+  }
+);
 
 // 默认初始股票
 const DEFAULT_STOCK: SearchResult = {

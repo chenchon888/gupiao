@@ -126,6 +126,7 @@ lerna-debug.log*
 .market-events.json
 .auction-watch.json
 .report-archive.json
+.holdings-ledger.json
 backups/
 pids
 *.pid

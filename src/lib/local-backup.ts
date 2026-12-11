@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { shanghaiDateKey } from './a-share';
 
-const FILES = ['.sim-trading.json', '.strategy-tracker.json', '.notify-config.json', '.monitor-stocks.json'];
+const FILES = ['.sim-trading.json', '.strategy-tracker.json', '.notify-config.json', '.monitor-stocks.json', '.holdings-ledger.json'];
 
 export async function runWeeklyBackup(date = shanghaiDateKey()): Promise<{ directory: string; copied: string[] }> {
   const root = process.cwd();

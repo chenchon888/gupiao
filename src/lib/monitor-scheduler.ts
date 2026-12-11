@@ -13,6 +13,7 @@ import { readMonitorStocks, writeJsonAtomic, writeMonitorStocks, type MonitorSto
 import { isAShareTradingDay, shanghaiDateKey } from '@/lib/a-share';
 import { QUANT_STRATEGIES, scanQuantMarket, type QuantScanItem, type QuantStrategyKey } from '@/lib/quant-api';
 import { settleStrategyTracker, trackStrategyResults } from '@/lib/strategy-tracker';
+import { scanHoldingsDiagnostics, scanHoldingsRisk } from '@/lib/holdings-monitor';
 import type { MinuteDataPoint } from '@/types/stock';
 
 const STATE_FILE = path.join(process.cwd(), '.monitor-state.json');
@@ -44,6 +45,8 @@ interface SchedulerSingleton {
   running: boolean;
   taskRunning: boolean;
   lastMinute: string;
+  lastHoldingsMinute: string;
+  holdingsRunning: boolean;
   writeQueue: Promise<void>;
 }
 
@@ -78,7 +81,7 @@ async function loadState(): Promise<MonitorServerState> {
 function getSingleton(): SchedulerSingleton {
   const scope = globalThis as typeof globalThis & { [GLOBAL_KEY]?: SchedulerSingleton };
   if (!scope[GLOBAL_KEY]) {
-    scope[GLOBAL_KEY] = { state: defaultState(), timer: null, starting: null, running: false, taskRunning: false, lastMinute: '', writeQueue: Promise.resolve() };
+    scope[GLOBAL_KEY] = { state: defaultState(), timer: null, starting: null, running: false, taskRunning: false, lastMinute: '', lastHoldingsMinute: '', holdingsRunning: false, writeQueue: Promise.resolve() };
   }
   return scope[GLOBAL_KEY];
 }
@@ -376,7 +379,15 @@ async function runScheduledTasks(): Promise<void> {
       return `盘后复盘完成，破晓 ${dawnStocks.length} 只，首阴 ${negativeStocks.length} 只，观察池 ${combined.length} 只`;
     }],
     ['strategy-settle', minutes === 910 && due('strategy-settle'), async () => `策略前向结算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
+    ['holdings-risk-noon', minutes === 725 && due('holdings-risk-noon'), async () => {
+      const result = await scanHoldingsRisk(now);
+      return `持仓午间公告扫描完成，${result.checked} 只，命中 ${result.hits.length} 只${result.errors.length ? `，${result.errors.length} 项失败` : ''}`;
+    }],
     ['strategy-settle-retry', minutes === 930 && due('strategy-settle-retry'), async () => `15:30 到期记录二次补算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
+    ['holdings-risk-close', minutes === 930 && due('holdings-risk-close'), async () => {
+      const result = await scanHoldingsRisk(now);
+      return `持仓盘后公告扫描完成，${result.checked} 只，命中 ${result.hits.length} 只${result.errors.length ? `，${result.errors.length} 项失败` : ''}`;
+    }],
     ['weekly-backup', new Date(`${date}T12:00:00+08:00`).getUTCDay() === 5 && minutes === 930 && due('weekly-backup'), async () => {
       const result = await runWeeklyBackup(date);
       return `周五自动备份完成：${result.copied.length} 个文件，目录 ${result.directory}`;
@@ -413,13 +424,20 @@ export async function startMonitorScheduler(): Promise<void> {
         singleton.state.lastScanMessage = '周末或法定节假日休市，全部行情任务静默';
         return;
       }
-      if (!singleton.state.monitoring) return;
       if (!isTradingTime(now) || isOpeningNoise(now)) {
         singleton.state.lastScanStatus = 'sleeping';
         singleton.state.lastScanMessage = status === 'mid_break' ? '午间休市，服务端调度器休眠' : '非有效扫描时段，服务端调度器休眠';
         return;
       }
       const minute = shanghaiMinute(now);
+      if (minute !== singleton.lastHoldingsMinute && !singleton.holdingsRunning) {
+        singleton.lastHoldingsMinute = minute;
+        singleton.holdingsRunning = true;
+        void scanHoldingsDiagnostics(now, { tailCheck: shanghaiMinutes(now) === 880 })
+          .catch((error: unknown) => console.error('[Holdings] 持仓台账诊断失败', error))
+          .finally(() => { singleton.holdingsRunning = false; });
+      }
+      if (!singleton.state.monitoring) return;
       if (minute === singleton.lastMinute) return;
       singleton.lastMinute = minute;
       void runMonitorScan();
