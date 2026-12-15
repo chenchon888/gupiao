@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Activity, BellPlus, CalendarPlus, Check, Crosshair, Filter, LineChart, Loader2, RefreshCw, ShieldCheck, Star } from 'lucide-react';
+import { Activity, BellPlus, CalendarPlus, Check, Copy, Crosshair, Download, Filter, LineChart, Loader2, RefreshCw, ShieldCheck, Star } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -15,6 +15,7 @@ import { cn, formatNumber } from '@/lib/utils';
 import { RiskCheckButton } from '@/components/risk-check-button';
 import { MarketSentimentBar } from '@/components/market-sentiment-bar';
 import { StrategyTrackerPanel } from '@/components/strategy-tracker-panel';
+import { copyTextToClipboard, downloadTextFile, exportFileStamp, formatQuantScanExport } from '@/lib/export-formatter';
 
 interface ScanData {
   stocks: QuantScanItem[]; scanned: number; candidates: number; updateTime: string;
@@ -62,6 +63,18 @@ export default function QuantPage() {
     visibleStocks.forEach((stock) => { if (stock.industry) counts.set(stock.industry, (counts.get(stock.industry) || 0) + 1); });
     return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
   }, [visibleStocks]);
+  const modeLabel = mode === 'strict' ? '严格档' : '温和档';
+  const priceBandLabel = priceBand === 'all' ? '不限' : priceBand === 'under15' ? '≤15元' : '3~8元（小资金分批）';
+  const sentimentLabel = marketSentiment ? ({ red: '红灯', yellow: '黄灯', green: '绿灯' }[marketSentiment.level] || marketSentiment.level) : '未获取';
+  const buildScanExport = () => formatQuantScanExport({
+    stocks: visibleStocks,
+    strategyName: definition.name,
+    modeLabel,
+    priceBandLabel,
+    sentimentLabel,
+    scanned: result?.scanned,
+    candidates: result?.candidates,
+  });
 
   // 月份只在客户端挂载后读取，避免服务端与本地时区产生 hydration 差异。
   useEffect(() => { setMonth(new Date().getMonth() + 1); }, []);
@@ -83,6 +96,19 @@ export default function QuantPage() {
     } catch (reason) {
       setResult(null); setError(reason instanceof Error ? reason.message : '真实行情扫描失败');
     } finally { setLoading(false); }
+  };
+
+  const copyScan = async () => {
+    if (!visibleStocks.length) return;
+    const copied = await copyTextToClipboard(buildScanExport().markdown);
+    if (copied) { setMessage('选股扫描结果已复制为 Markdown'); setError(''); }
+    else setError('复制失败，请检查浏览器剪贴板权限后重试');
+  };
+
+  const downloadScan = () => {
+    if (!visibleStocks.length) return;
+    downloadTextFile(buildScanExport().csv, `quant-scan-${exportFileStamp()}.csv`, 'text/csv;charset=utf-8');
+    setMessage('CSV 已开始下载，文件已带 UTF-8 BOM 供 Excel 直接打开');
   };
 
   const addMonitor = async (stock: QuantScanItem) => {
@@ -152,7 +178,7 @@ export default function QuantPage() {
               {definition.paramDefs.map((field) => <label key={field.key} className="space-y-1.5 text-xs"><span className="text-muted-foreground">{field.label}{field.unit ? `（${field.unit}）` : ''}</span><Input type="number" min={field.min} max={field.max} step={field.step} value={params[field.key]} onChange={(event) => { const value = Number(event.target.value); setParamsByStrategy((previous) => ({ ...previous, [strategy]: { ...previous[strategy], [field.key]: value } })); }} className="h-8 tabular-nums" /></label>)}
             </div>
             <div className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-md border bg-muted/20 p-3 text-xs">
-              <label className={cn('flex items-center gap-2', !qualityStrategies.has(strategy) && 'opacity-50')}><input type="checkbox" className="accent-blue-500" checked={qualityEnabled && qualityStrategies.has(strategy)} disabled={!qualityStrategies.has(strategy)} onChange={(event) => setQualityEnabled(event.target.checked)} />K 线质量滤网{qualityStrategies.has(strategy) ? '（默认开启）' : '（本策略不适用）'}</label>
+              <label className={cn('flex items-center gap-2', !qualityStrategies.has(strategy) && 'opacity-50')}><input type="checkbox" className="accent-blue-500" checked={qualityEnabled && qualityStrategies.has(strategy)} disabled={!qualityStrategies.has(strategy)} onChange={(event) => setQualityEnabled(event.target.checked)} />K 线质量滤网{qualityStrategies.has(strategy) ? '（默认开启）' : strategy === 'first_yin' ? '（首阴使用专属评分）' : '（本策略不适用）'}</label>
               <label className="flex items-center gap-2">20 日涨幅上限 <Input type="number" min={5} max={100} value={qualityMaxGain20} onChange={(event) => setQualityMaxGain20(Number(event.target.value))} className="h-7 w-20 tabular-nums" />%</label>
               <label className="flex items-center gap-2"><input type="checkbox" className="accent-blue-500" checked={riskScan} onChange={(event) => setRiskScan(event.target.checked)} />前 15 只轻量公告排雷</label>
               <label className="flex items-center gap-2"><input type="checkbox" className="accent-blue-500" checked={hideHighRisk} onChange={(event) => setHideHighRisk(event.target.checked)} />隐藏高危公告股</label>
@@ -170,7 +196,7 @@ export default function QuantPage() {
         {result && visibleStocks.length > 0 && <Card><CardContent className="flex flex-wrap items-center gap-2 p-3 text-xs"><span className="mr-2 font-medium">真实行业共振</span>{resonance.length ? resonance.map((item) => <Badge key={item.name} variant={item.count >= 2 ? 'default' : 'outline'} className={item.count >= 2 ? 'bg-orange-500/15 text-orange-500 hover:bg-orange-500/20' : ''}>{item.name} {item.count} 只{item.count >= 2 ? ' · 共振' : ''}</Badge>) : <span className="text-muted-foreground">行业接口未返回可聚合资料，不使用推测概念替代。</span>}</CardContent></Card>}
 
         <Card className="min-h-64">
-          <CardHeader className="border-b border-border/50 px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle className="text-sm">筛选结果 {result ? <Badge variant="secondary">显示 {visibleStocks.length} / {result.stocks.length} 只</Badge> : null}</CardTitle>{result && <span className="text-xs text-muted-foreground">扫描 {result.scanned} 只，快照初筛 {result.candidates} 只 · 默认按综合质量分降序</span>}</div></CardHeader>
+          <CardHeader className="border-b border-border/50 px-4 py-3"><div className="flex flex-wrap items-center justify-between gap-2"><CardTitle className="text-sm">筛选结果 {result ? <Badge variant="secondary">显示 {visibleStocks.length} / {result.stocks.length} 只</Badge> : null}</CardTitle>{result && <div className="flex flex-wrap items-center gap-2"><span className="text-xs text-muted-foreground">扫描 {result.scanned} 只，快照初筛 {result.candidates} 只 · 默认按综合质量分降序</span>{visibleStocks.length > 0 && <><Button variant="outline" size="sm" onClick={() => void copyScan()}><Copy className="h-3.5 w-3.5" />复制 Markdown</Button><Button variant="outline" size="sm" onClick={downloadScan}><Download className="h-3.5 w-3.5" />导出 CSV</Button></>}</div>}</div></CardHeader>
           <CardContent className="p-0">
             {result?.errors?.length ? <div className="border-b border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-amber-600"><p className="font-medium">{result.errors.length} 只股票的历史行情复核失败，已明确跳过，未使用替代数据。</p><details className="mt-1"><summary className="cursor-pointer">查看失败明细</summary><div className="mt-2 max-h-32 space-y-1 overflow-auto">{result.errors.map((item) => <p key={item}>{item}</p>)}</div></details></div> : null}
             {!result && !loading ? <div className="py-16 text-center text-sm text-muted-foreground">选择策略并微调参数后，开始全市场真实扫描</div> : null}

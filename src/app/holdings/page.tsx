@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, AlertTriangle, Calculator,
+  Activity, AlertTriangle, Calculator, Copy, Download,
   CircleHelp, Loader2, Pencil, Plus, RefreshCw, ShieldAlert, Trash2, WalletCards,
 } from 'lucide-react';
 import { StockHeader } from '@/components/stock-header';
@@ -14,6 +14,7 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { HoldingRecord, HoldingsSummary } from '@/lib/holdings-store';
 import type { SupportReport } from '@/lib/support-calc';
+import { copyTextToClipboard, downloadTextFile, exportFileStamp, formatHoldingsSnapshotExport } from '@/lib/export-formatter';
 
 interface LedgerData {
   records: HoldingRecord[];
@@ -260,6 +261,20 @@ export default function HoldingsPage() {
     }
   };
 
+  const buildLedgerExport = () => formatHoldingsSnapshotExport({ records: ledger.records, summary: ledger.summary });
+  const copySnapshot = async () => {
+    if (!ledger.records.length) return;
+    const copied = await copyTextToClipboard(buildLedgerExport().markdown);
+    if (copied) { setNotice(`已复制 ${ledger.records.length} 只持仓的台账快照`); setError(''); }
+    else setError('复制失败，请检查浏览器剪贴板权限后重试');
+  };
+  const downloadSnapshot = () => {
+    if (!ledger.records.length) return;
+    downloadTextFile(buildLedgerExport().csv, `holdings-snapshot-${exportFileStamp()}.csv`, 'text/csv;charset=utf-8');
+    setNotice('台账 CSV 已开始下载，文件已带 UTF-8 BOM 供 Excel 直接打开');
+    setError('');
+  };
+
   const statusCards = useMemo(() => ([
     { key: 'green', label: '绿色正常', value: ledger.summary.green, className: 'text-emerald-500' },
     { key: 'yellow', label: '黄色观察', value: ledger.summary.yellow, className: 'text-amber-500' },
@@ -328,7 +343,14 @@ export default function HoldingsPage() {
       </Card>
 
       <div>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h2 className="flex items-center gap-2 text-sm font-semibold"><WalletCards className="h-4 w-4 text-primary" />持仓台账明细</h2><span className="text-[11px] text-muted-foreground">服务端每分钟诊断·红色事件同类 15 分钟冷却推送</span></div>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-semibold"><WalletCards className="h-4 w-4 text-primary" />持仓台账明细</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-muted-foreground">服务端每分钟诊断·红色事件同类 15 分钟冷却推送</span>
+            <Button variant="outline" size="sm" onClick={() => void copySnapshot()} disabled={!ledger.records.length}><Copy className="h-3.5 w-3.5" />复制台账快照</Button>
+            <Button variant="outline" size="sm" onClick={downloadSnapshot} disabled={!ledger.records.length}><Download className="h-3.5 w-3.5" />导出 CSV</Button>
+          </div>
+        </div>
         {loading && !ledger.records.length ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在读取服务端台账</div> : ledger.records.length === 0 ? <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">台账为空。先在上方测算技术锚点，再按成本与参考下限加入。</CardContent></Card> : <div className="grid gap-3 xl:grid-cols-2">
           {ledger.records.map((record) => {
             const status = record.lastStatus || 'green';

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { getRealKLine } from '@/lib/real-stock-api';
 import { writeJsonAtomic } from '@/lib/monitor-store';
 import { getMarketSentiment, type MarketSentiment } from '@/lib/market-sentiment';
+import { fetchExternalJson, toEastmoneySecId } from '@/lib/a-share';
 import type { QuantScanItem } from '@/lib/quant-api';
 
 export type DisciplineOutcome = '达标止盈' | '触发止损' | '震荡持有';
@@ -14,6 +15,7 @@ export interface StrategyTrackRecord {
   t3Date?: string; t3Close?: number; t3Return?: number;
   t5Date?: string; t5Close?: number; t5Return?: number;
   maxProfit3?: number; maxDrawdown3?: number; disciplineOutcome?: DisciplineOutcome; disciplineDetail?: string;
+  entrySnapshotWarning?: string;
   lastError?: string;
 }
 export interface StrategyTrackSummary {
@@ -92,10 +94,40 @@ export async function trackStrategyResults(strategy: string, stocks: TrackStock[
   return added;
 }
 const pct = (price: number, entryPrice: number) => (price / entryPrice - 1) * 100;
+
+async function fetchHistoricalTurnover(fullCode: string): Promise<Map<string, number> | null> {
+  try {
+    const url = `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${toEastmoneySecId(fullCode)}&fields1=f1&fields2=f51,f61&klt=101&fqt=1&end=20500101&lmt=220`;
+    const payload = await fetchExternalJson<{ data?: { klines?: string[] } }>(url, {
+      label: `${fullCode}历史换手率`, timeoutMs: 8000, retries: 0,
+    });
+    const rows = payload.data?.klines;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const map = new Map<string, number>();
+    for (const row of rows) {
+      const [date, turnoverText] = String(row).split(',');
+      const turnover = Number(turnoverText);
+      if (date && Number.isFinite(turnover) && turnover >= 0) map.set(date.slice(0, 10), turnover);
+    }
+    return map.size ? map : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function settleStrategyTracker(today: string): Promise<number> {
   const records = await readRecords();
   let changed = 0;
   const klineCache = new Map<string, Awaited<ReturnType<typeof getRealKLine>>>();
+  const turnoverCache = new Map<string, Promise<Map<string, number> | null>>();
+  const loadTurnover = (fullCode: string) => {
+    let pending = turnoverCache.get(fullCode);
+    if (!pending) {
+      pending = fetchHistoricalTurnover(fullCode);
+      turnoverCache.set(fullCode, pending);
+    }
+    return pending;
+  };
   for (const record of records) {
     if (record.entryDate >= today) continue;
     let recordChanged = false;
@@ -104,6 +136,27 @@ export async function settleStrategyTracker(today: string): Promise<number> {
       if (!rows) { rows = await getRealKLine(record.fullCode, 'day', 160); klineCache.set(record.fullCode, rows); }
       const entryIndex = rows.findIndex((row) => row.date.slice(0, 10) === record.entryDate);
       if (entryIndex < 0) { record.lastError = '真实日 K 中未找到入选日，请核对入选日期或复权口径'; continue; }
+      if (typeof record.entryChangePercent !== 'number' || !Number.isFinite(record.entryChangePercent)) {
+        const entryRow = rows[entryIndex];
+        const previousRow = entryIndex > 0 ? rows[entryIndex - 1] : null;
+        const entryChange = previousRow && previousRow.close > 0 ? pct(entryRow.close, previousRow.close) : NaN;
+        if (Number.isFinite(entryChange)) {
+          record.entryChangePercent = entryChange;
+          recordChanged = true;
+        }
+      }
+      if (typeof record.entryTurnoverRate !== 'number' || !Number.isFinite(record.entryTurnoverRate)) {
+        const turnoverMap = await loadTurnover(record.fullCode);
+        const entryTurnover = turnoverMap?.get(record.entryDate);
+        if (typeof entryTurnover === 'number' && Number.isFinite(entryTurnover)) {
+          record.entryTurnoverRate = entryTurnover;
+          delete record.entrySnapshotWarning;
+          recordChanged = true;
+        } else if (!record.entrySnapshotWarning) {
+          record.entrySnapshotWarning = '入选日换手率回补失败：真实历史换手率接口不可用，未使用估算值替代';
+          recordChanged = true;
+        }
+      }
       const available = rows.slice(entryIndex + 1).filter((row) => row.date.slice(0, 10) <= today && row.close > 0);
       const t1 = available[0], t3 = available[2], t5 = available[4];
       if (t1) {

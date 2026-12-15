@@ -1,3 +1,5 @@
+import { FIRST_YIN_FILTER } from '@/lib/quant-strategies';
+
 export type QuantScanMode = 'strict' | 'gentle';
 export type QuantPriceBand = 'all' | 'under15' | 'small';
 
@@ -15,6 +17,7 @@ export interface QualitySnapshot {
   aboveVwap: boolean;
   changePercent: number;
   volumeRatio: number;
+  turnoverRate?: number;
 }
 
 export interface QualityAssessment {
@@ -32,7 +35,7 @@ export interface QualityAssessment {
 const average = (values: number[]) => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0;
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-export function assessQuantQuality(rows: QualityDailyRow[], stock: QualitySnapshot, maxTwentyDayChange = 20): QualityAssessment {
+export function assessQuantQuality(rows: QualityDailyRow[], stock: QualitySnapshot, maxTwentyDayChange = 20, strategy?: string): QualityAssessment {
   if (rows.length < 21) throw new Error('质量滤网至少需要 21 根真实日 K');
   const closes = rows.map((row) => row.close);
   const ma5 = average(closes.slice(-5));
@@ -66,6 +69,20 @@ export function assessQuantQuality(rows: QualityDailyRow[], stock: QualitySnapsh
     score += 15;
     labels.push('量价匹配');
   } else if (stock.volumeRatio > 0 && stock.volumeRatio <= 6) score += 6;
+  // 首阴低吸专属加分：只影响 first_yin，其他策略评分公式不变。
+  if (strategy === 'first_yin') {
+    const turnover = stock.turnoverRate;
+    const comfortableShrink = typeof turnover === 'number'
+      && Number.isFinite(turnover)
+      && turnover >= FIRST_YIN_FILTER.qualityTurnoverMin
+      && turnover <= FIRST_YIN_FILTER.qualityTurnoverMax;
+    const controlledPullback = stock.changePercent >= FIRST_YIN_FILTER.qualityChangeMin
+      && stock.changePercent <= FIRST_YIN_FILTER.qualityChangeMax;
+    if (comfortableShrink && controlledPullback) {
+      score += 25;
+      labels.push('首阴缩量加分');
+    }
+  }
   return { score: Math.round(clamp(score, 0, 100)), labels, twentyDayChange, upperShadowRatio, ma5, ma10, ma20, passed: failures.length === 0, failures };
 }
 

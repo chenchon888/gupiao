@@ -4,7 +4,7 @@ import { enrichVolumeRatios, fetchMainBoardSnapshots, filterListedOverOneYear, t
 import { assessQuantQuality, applyResonanceScore, matchesPriceBand, type QuantPriceBand, type QuantScanMode, type QualityAssessment } from '@/lib/quant-quality';
 import { fetchPublicMaterials, scanRiskTitles } from '@/lib/risk-check';
 
-import { QUANT_STRATEGIES, type QuantParamDef, type QuantParams, type QuantStrategyDef, type QuantStrategyKey } from '@/lib/quant-strategies';
+import { FIRST_YIN_FILTER, QUANT_STRATEGIES, type QuantParamDef, type QuantParams, type QuantStrategyDef, type QuantStrategyKey } from '@/lib/quant-strategies';
 export { QUANT_STRATEGIES };
 export type { QuantParamDef, QuantParams, QuantStrategyDef, QuantStrategyKey };
 export interface QuantScanItem {
@@ -122,6 +122,9 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
     if (p.turnoverMax !== undefined) p.turnoverMax *= 1.2;
   }
   const snapshots = await fetchMainBoardSnapshots(options.mainBoardOnly !== false);
+  const firstYinTurnoverMax = options.mode === 'gentle'
+    ? FIRST_YIN_FILTER.gentleTurnoverMax
+    : FIRST_YIN_FILTER.strictTurnoverMax;
   let candidates: MainBoardSnapshot[] = [];
 
   if (strategy === 'dawn') {
@@ -130,7 +133,10 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
   } else if (strategy === 'tail_sniper') {
     candidates = snapshots.filter((s) => between(s.changePercent, p.changeMin, p.changeMax) && between(s.turnoverRate, p.turnoverMin, p.turnoverMax) && between(s.floatMarketCap / 1e8, p.floatCapMin, p.floatCapMax) && s.amount >= p.amountMin * 1e8 && s.volume > 0 && s.price > s.amount / s.volume);
   } else if (strategy === 'first_yin') {
-    candidates = snapshots.filter((s) => s.marketCap < p.capMax * 1e8 && s.price < s.open && s.changePercent < 9.5);
+    candidates = snapshots.filter((s) => s.marketCap < p.capMax * 1e8
+      && s.price < s.open
+      && between(s.changePercent, FIRST_YIN_FILTER.changeMin, FIRST_YIN_FILTER.changeMax)
+      && s.turnoverRate <= firstYinTurnoverMax);
   } else if (strategy === 'early_rise') {
     const base = snapshots.filter((s) => between(s.price, p.priceMin, p.priceMax) && between(s.marketCap / 1e8, p.capMin, p.capMax) && between(s.changePercent, p.changeMin, p.changeMax) && s.turnoverRate > p.turnoverMin && s.volume > 0 && s.price > s.amount / s.volume);
     candidates = (await enrichVolumeRatios(base)).filter((s) => s.volumeRatio > p.volumeRatioMin);
@@ -159,13 +165,18 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
       const closes = rows.map((row) => row.close);
       const ma5 = average(closes.slice(-5)), ma10 = average(closes.slice(-10)), ma20 = average(closes.slice(-20));
       const item = toItem(stock);
-      const quality = assessQuantQuality(rows, { ...item, high: stock.high, low: stock.low }, options.qualityMaxGain20 ?? 20);
+      const quality = assessQuantQuality(rows, { ...item, high: stock.high, low: stock.low }, options.qualityMaxGain20 ?? 20, strategy);
       let strategyMatched = true;
       if (strategy === 'first_yin') {
         const prior = rows.slice(Math.max(0, last - Math.round(p.lookbackDays)), last);
         const hadLimitUp = prior.some((row) => row.changePercent >= 9.5);
         const betweenMa = stock.price >= Math.min(ma5, ma10) && stock.price <= Math.max(ma5, ma10);
-        strategyMatched = hadLimitUp && today.close < today.open && today.changePercent < 9.5 && today.volume < yesterday.volume * p.shrinkRatio && betweenMa;
+        strategyMatched = hadLimitUp
+          && today.close < today.open
+          && between(stock.changePercent, FIRST_YIN_FILTER.changeMin, FIRST_YIN_FILTER.changeMax)
+          && stock.turnoverRate <= firstYinTurnoverMax
+          && today.volume < yesterday.volume * p.shrinkRatio
+          && betweenMa;
       } else if (strategy === 'dividend') {
         const baseClose = rows[Math.max(0, rows.length - 120)]?.close || 0;
         const gain = baseClose > 0 ? (today.close / baseClose - 1) * 100 : Infinity;
@@ -181,7 +192,8 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
         const amplitude = low > 0 ? (high - low) / low * 100 : Infinity;
         strategyMatched = crossed && hasMacdGoldenCross(rows) && amplitude < p.amplitudeMax;
       }
-      if (strategyMatched && (!qualityEnabled || quality.passed)) reviewed.push({ stock, quality });
+      // 首阴策略使用专属硬约束和评分，不用通用质量滤网拦截（否则天然回调形态会被误杀）。
+      if (strategyMatched && (strategy === 'first_yin' || !qualityEnabled || quality.passed)) reviewed.push({ stock, quality });
     } catch (error) {
       errors.push(`${stock.code} ${stock.name}：${error instanceof Error ? error.message : '历史行情复核失败'}`);
     }
@@ -191,7 +203,16 @@ export async function scanQuantMarket(strategy: QuantStrategyKey, params: QuantP
   const listed = await filterListedOverOneYear(withRatios);
   let resultStocks = await withRealIndustries(listed.map((stock) => {
     const quality = qualityByCode.get(stock.code);
-    return { ...toItem(stock), qualityScore: quality?.score, qualityLabels: quality?.labels, qualityFailures: quality?.failures, twentyDayChange: quality?.twentyDayChange, upperShadowRatio: quality?.upperShadowRatio };
+    const labels = [...(quality?.labels || [])];
+    if (strategy === 'first_yin' && stock.turnoverRate <= FIRST_YIN_FILTER.shrinkLabelTurnoverMax) labels.push('缩量回调');
+    return {
+      ...toItem(stock),
+      qualityScore: quality?.score,
+      qualityLabels: [...new Set(labels)],
+      qualityFailures: strategy === 'first_yin' ? [] : quality?.failures,
+      twentyDayChange: quality?.twentyDayChange,
+      upperShadowRatio: quality?.upperShadowRatio,
+    };
   }));
   resultStocks = applyResonanceScore(resultStocks);
   const riskErrors: string[] = [];

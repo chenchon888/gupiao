@@ -6,6 +6,19 @@ export interface QuantStrategyDef { key: QuantStrategyKey; name: string; timeHin
 
 const param = (key: string, label: string, min: number, max: number, step: number, unit = ''): QuantParamDef => ({ key, label, min, max, step, unit });
 
+/** 涨停首阴低吸专属硬约束：只作用于 first_yin，不参与其他策略。 */
+export const FIRST_YIN_FILTER = {
+  changeMin: -8,
+  changeMax: -1,
+  strictTurnoverMax: 9,
+  gentleTurnoverMax: 12,
+  shrinkLabelTurnoverMax: 9,
+  qualityTurnoverMin: 3,
+  qualityTurnoverMax: 9,
+  qualityChangeMin: -7.5,
+  qualityChangeMax: -2,
+} as const;
+
 export const QUANT_STRATEGIES: QuantStrategyDef[] = [
   {
     key: 'dawn', name: '主板破晓', timeHint: '盘后 15:00 复盘用', description: '低价、适中市值与放量换手共振',
@@ -18,7 +31,7 @@ export const QUANT_STRATEGIES: QuantStrategyDef[] = [
     paramDefs: [param('changeMin', '最小涨幅', -10, 15, 0.1, '%'), param('changeMax', '最大涨幅', -10, 15, 0.1, '%'), param('turnoverMin', '最小换手率', 0, 50, 0.1, '%'), param('turnoverMax', '最大换手率', 0, 80, 0.1, '%'), param('floatCapMin', '最小流通市值', 0, 1000, 1, '亿'), param('floatCapMax', '最大流通市值', 1, 2000, 1, '亿'), param('amountMin', '最小成交额', 0, 100, 0.1, '亿')],
   },
   {
-    key: 'first_yin', name: '涨停首阴低吸', timeHint: '盘后 15:00 复盘用', description: '真实日K识别涨停后缩量首阴与均线位置',
+    key: 'first_yin', name: '涨停首阴低吸', timeHint: '盘后 15:00 复盘用', description: '仅看 -8%～-1% 缩量首阴：严格档换手≤9%、温和档≤12%，排除深跌与高换手派发',
     params: { lookbackDays: 5, shrinkRatio: 0.7, capMax: 150 },
     paramDefs: [param('lookbackDays', '涨停回看天数', 2, 10, 1, '日'), param('shrinkRatio', '换手缩量比例', 0.1, 1.5, 0.05, '倍'), param('capMax', '最大总市值', 10, 1000, 5, '亿')],
   },

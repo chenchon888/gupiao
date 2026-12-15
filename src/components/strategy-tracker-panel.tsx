@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, RotateCcw } from 'lucide-react';
+import { Copy, Download, RefreshCw, RotateCcw } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { StrategyTrackRecord, StrategyTrackSummary } from '@/lib/strategy-tracker';
 import { StrategyReplayDialog } from '@/components/strategy-replay-dialog';
+import { copyTextToClipboard, downloadTextFile, exportFileStamp, formatStrategyTrackerExport } from '@/lib/export-formatter';
 
 type TrackerData = { records: StrategyTrackRecord[]; summaries: StrategyTrackSummary[]; total: number };
 type SortMode = 'date-desc' | 'date-asc' | 't1-high' | 't3-return' | 't5-return';
@@ -99,6 +100,26 @@ export function StrategyTrackerPanel() {
     });
   }, [data.records, priceBand, sentiment, sort, strategy]);
   const summaries = useMemo(() => summarize(records), [records]);
+  const strategyLabel = strategy === 'all' ? '全部策略' : strategies.find(([key]) => key === strategy)?.[1] || strategy;
+  const sentimentLabel = sentiment === 'all' ? '全部大盘情绪' : sentimentNames[sentiment] || sentiment;
+  const priceBandLabel = priceBand === 'all' ? '全部价格带' : priceBand === 'under15' ? '入选价 ≤15 元' : '入选价 3~8 元';
+  const sortLabel: Record<SortMode, string> = {
+    'date-desc': '入选日期：新到旧', 'date-asc': '入选日期：旧到新', 't1-high': 'T+1 最高涨幅',
+    't3-return': 'T+3 收盘收益', 't5-return': 'T+5 收盘收益',
+  };
+  const buildExport = () => formatStrategyTrackerExport({
+    records, summaries, strategyLabel, sentimentLabel, priceBandLabel, sortLabel: sortLabel[sort],
+  });
+  const copyAnalysis = async () => {
+    if (!records.length) return;
+    const copied = await copyTextToClipboard(buildExport().markdown);
+    setMessage(copied ? `已复制当前 ${records.length} 条筛选结果与分组统计` : '复制失败，请检查浏览器剪贴板权限后重试');
+  };
+  const downloadCsv = () => {
+    if (!records.length) return;
+    downloadTextFile(buildExport().csv, `strategy-tracker-${exportFileStamp(new Date(), false)}.csv`, 'text/csv;charset=utf-8');
+    setMessage(`CSV 已开始下载，共 ${records.length} 条当前筛选结果`);
+  };
 
   return (
     <Card>
@@ -108,7 +129,9 @@ export function StrategyTrackerPanel() {
             <CardTitle>策略胜率追踪复盘</CardTitle>
             <CardDescription>只按真实日 K 结算；同日同时触及止盈止损时采用止损优先的保守口径。</CardDescription>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => void copyAnalysis()} disabled={!records.length}><Copy className="mr-1 h-4 w-4" />复制分析表</Button>
+            <Button variant="outline" size="sm" onClick={downloadCsv} disabled={!records.length}><Download className="mr-1 h-4 w-4" />导出 CSV</Button>
             <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading || settling}><RefreshCw className={`mr-1 h-4 w-4 ${loading ? 'animate-spin' : ''}`} />刷新</Button>
             <Button size="sm" onClick={() => void settle()} disabled={settling}><RotateCcw className={`mr-1 h-4 w-4 ${settling ? 'animate-spin' : ''}`} />{settling ? '结算中…' : '手动立即结算'}</Button>
           </div>
@@ -145,7 +168,7 @@ export function StrategyTrackerPanel() {
                 <tr key={record.id} className="cursor-pointer border-t transition-colors hover:bg-muted/40" onClick={() => setSelected(record)}>
                   <td className="px-3 py-3"><div className="font-medium">{record.name} <span className="text-muted-foreground">{record.code}</span></div><div className="mt-1 text-muted-foreground">{record.strategyName}</div></td>
                   <td className="px-3 py-3 tabular-nums"><div>{record.entryDate}</div><div className="mt-1">{record.entryPrice.toFixed(2)} 元</div></td>
-                  <td className="px-3 py-3"><div>{record.industry || '行业未提供'} · {record.entrySentiment ? sentimentNames[record.entrySentiment] : '情绪未记录'}</div><div className="mt-1 tabular-nums text-muted-foreground">涨跌 {metric(record.entryChangePercent)} · 换手 {metric(record.entryTurnoverRate)} · 评分 {record.qualityScore ?? '未记录'}</div></td>
+                  <td className="px-3 py-3"><div>{record.industry || '行业未提供'} · {record.entrySentiment ? sentimentNames[record.entrySentiment] : '情绪未记录'}</div><div className="mt-1 tabular-nums text-muted-foreground">涨跌 {metric(record.entryChangePercent)} · 换手 {metric(record.entryTurnoverRate)} · 评分 {record.qualityScore ?? '未记录'}</div>{record.entrySnapshotWarning && <div className="mt-1 text-amber-500" title={record.entrySnapshotWarning}>换手率待回补</div>}</td>
                   <td className="px-3 py-3 tabular-nums"><div className="text-red-500">最高 {metric(record.t1HighReturn)}</div><div className={record.t1Return && record.t1Return > 0 ? 'mt-1 text-red-500' : 'mt-1 text-green-500'}>收盘 {metric(record.t1Return)}</div></td>
                   <td className="px-3 py-3 tabular-nums"><div>{metric(record.t3Return)}</div><div className="mt-1 text-muted-foreground">{record.t3Date || '等待满 3 个交易日'}</div></td>
                   <td className="px-3 py-3 tabular-nums"><div>{metric(record.t5Return)}</div><div className="mt-1 text-muted-foreground">{record.t5Date || '等待满 5 个交易日'}</div></td>
