@@ -362,7 +362,7 @@ async function runScheduledTasks(): Promise<void> {
     ['tail-report', singleton.state.settings.tailReportEnabled && minutes === 875 && due('tail-report'), async () => {
       const result = await scanPreset('tail_sniper');
       const stocks = result.stocks.filter((stock) => stock.aboveVwap).slice(0, 5);
-      await trackStrategyResults('tail_sniper', stocks, date);
+      await trackStrategyResults('tail_sniper', stocks);
       await deliverReport('tail-report', '尾盘狙击战报', `### 尾盘 2:30 狙击 TOP5\n\n${stocks.length ? reportLines(stocks) : '暂无同时满足策略并站稳 VWAP 的标的'}${result.errors.length ? `\n\n复核警告 ${result.errors.length} 项` : ''}\n\n> 仅为真实行情筛选，不构成投资建议`);
       return `尾盘战报完成，推送 ${stocks.length} 只`;
     }],
@@ -371,8 +371,8 @@ async function runScheduledTasks(): Promise<void> {
       const firstNegative = await scanPreset('first_yin');
       const dawnStocks = dawn.stocks.slice(0, 10);
       const negativeStocks = firstNegative.stocks.slice(0, 10);
-      await trackStrategyResults('dawn', dawnStocks, date);
-      await trackStrategyResults('first_yin', negativeStocks, date);
+      await trackStrategyResults('dawn', dawnStocks);
+      await trackStrategyResults('first_yin', negativeStocks);
       const combined = [...dawnStocks, ...negativeStocks].filter((stock, index, all) => all.findIndex((candidate) => candidate.fullCode === stock.fullCode) === index).slice(0, 10);
       await replaceCloseReportWatch(combined, date);
       await deliverReport('close-report', '盘后复盘池', `### 主板破晓\n\n${dawnStocks.length ? reportLines(dawnStocks) : '暂无候选'}\n\n### 涨停首阴低吸\n\n${negativeStocks.length ? reportLines(negativeStocks) : '暂无候选'}\n\n> 前 ${combined.length} 只已流转到次日竞价观察池；数据来自真实行情与历史 K 线，不构成投资建议`);

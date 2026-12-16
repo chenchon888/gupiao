@@ -1,9 +1,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import { getRealKLine } from '@/lib/real-stock-api';
+import { getRealKLine, getRealQuote } from '@/lib/real-stock-api';
 import { writeJsonAtomic } from '@/lib/monitor-store';
 import { getMarketSentiment, type MarketSentiment } from '@/lib/market-sentiment';
-import { fetchExternalJson, toEastmoneySecId } from '@/lib/a-share';
+import { fetchExternalJson, shanghaiDateKey, toEastmoneySecId } from '@/lib/a-share';
 import type { QuantScanItem } from '@/lib/quant-api';
 
 export type DisciplineOutcome = '达标止盈' | '触发止损' | '震荡持有';
@@ -15,8 +15,14 @@ export interface StrategyTrackRecord {
   t3Date?: string; t3Close?: number; t3Return?: number;
   t5Date?: string; t5Close?: number; t5Return?: number;
   maxProfit3?: number; maxDrawdown3?: number; disciplineOutcome?: DisciplineOutcome; disciplineDetail?: string;
-  entrySnapshotWarning?: string;
+  entrySnapshotWarning?: string; dateValidatedAt?: string; updatedAt?: string;
   lastError?: string;
+}
+export interface TrackStrategyResult {
+  added: number;
+  updated: number;
+  skipped: number;
+  message?: string;
 }
 export interface StrategyTrackSummary {
   strategy: string; strategyName: string; samples: number;
@@ -73,25 +79,131 @@ export function summarizeStrategyTracker(records: StrategyTrackRecord[]): Strate
   }).sort((a, b) => a.strategy.localeCompare(b.strategy));
 }
 export async function getStrategyTracker() {
-  const records = await readRecords();
+  let records = await readRecords();
+  try {
+    const today = shanghaiDateKey();
+    const klineCache = new Map<string, Awaited<ReturnType<typeof getRealKLine>>>();
+    const repair = await repairMisdatedEntries(records, today, klineCache);
+    if (repair.changed) {
+      await writeRecords(records);
+      if (repair.moved) {
+        await settleStrategyTracker(today);
+        records = await readRecords();
+      }
+    }
+  } catch {
+    // 历史日期修复失败不阻断账本读取，后续结算会继续尝试。
+  }
   return { records: records.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 500), summaries: summarizeStrategyTracker(records), total: records.length };
 }
-export async function trackStrategyResults(strategy: string, stocks: TrackStock[], entryDate: string, entrySentiment?: MarketSentiment['level']): Promise<number> {
+function shanghaiMinutes(now: Date): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return Number(values.hour) * 60 + Number(values.minute);
+}
+function parseQuoteDate(updateTime: string): string | null {
+  const match = updateTime.match(/^(\d{4})\/(\d{2})\/(\d{2})/);
+  return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+}
+async function resolveSnapshotDate(stock: TrackStock, now: Date): Promise<{ date: string; isFinal: boolean; blockedReason?: string }> {
+  const [quote, rows] = await Promise.all([
+    getRealQuote(stock.fullCode).catch(() => null),
+    getRealKLine(stock.fullCode, 'day', 8).catch(() => []),
+  ]);
+  const quoteDate = quote ? parseQuoteDate(quote.updateTime) : null;
+  const klineDate = rows.length ? rows[rows.length - 1].date.slice(0, 10) : null;
+  const dates = [quoteDate, klineDate].filter((value): value is string => Boolean(value)).sort();
+  const date = dates[dates.length - 1];
+  if (!date) throw new Error('无法确认该标的真实行情交易日');
+  const today = shanghaiDateKey(now);
+  const minutes = shanghaiMinutes(now);
+  if (date > today) return { date, isFinal: false, blockedReason: `行情日期 ${date} 晚于服务器交易日 ${today}，已拒绝写入` };
+  if (minutes < 9 * 60 + 30 && date === today) {
+    return { date, isFinal: false, blockedReason: `北京时间 09:30 前行情尚未进入真实交易时段，不生成 ${today} 的追踪记录` };
+  }
+  return { date, isFinal: minutes >= 15 * 60 && date === today };
+}
+function applyFinalSnapshot(record: StrategyTrackRecord, stock: TrackStock, sentiment: MarketSentiment['level'] | undefined, nowIso: string): boolean {
+  let changed = false;
+  const next: Partial<StrategyTrackRecord> = {
+    entryPrice: stock.price,
+    entryChangePercent: stock.changePercent,
+    entryTurnoverRate: stock.turnoverRate,
+    qualityScore: stock.qualityScore,
+    industry: stock.industry,
+    entrySentiment: sentiment,
+    updatedAt: nowIso,
+    dateValidatedAt: nowIso,
+  };
+  for (const [key, value] of Object.entries(next)) {
+    if (value === undefined) continue;
+    if (record[key as keyof StrategyTrackRecord] !== value) {
+      Object.assign(record, { [key]: value });
+      changed = true;
+    }
+  }
+  if (typeof stock.turnoverRate === 'number' && Number.isFinite(stock.turnoverRate) && record.entrySnapshotWarning) {
+    delete record.entrySnapshotWarning;
+    changed = true;
+  }
+  return changed;
+}
+
+export async function trackStrategyResults(strategy: string, stocks: TrackStock[], entrySentiment?: MarketSentiment['level']): Promise<TrackStrategyResult> {
   const records = await readRecords();
   let sentiment = entrySentiment;
   if (!sentiment && stocks.length) { try { sentiment = (await getMarketSentiment()).level; } catch { /* 大盘接口失败不影响真实入选记录，情绪字段留空 */ } }
-  let added = 0;
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const result: TrackStrategyResult = { added: 0, updated: 0, skipped: 0 };
+  const skipMessages: string[] = [];
+  const preOpenDates = new Set<string>();
   for (const stock of stocks) {
     if (!Number.isFinite(stock.price) || stock.price <= 0) continue;
-    const id = `${strategy}:${stock.fullCode}:${entryDate}`;
-    if (records.some((record) => record.id === id)) continue;
+    let resolved: Awaited<ReturnType<typeof resolveSnapshotDate>>;
+    try {
+      resolved = await resolveSnapshotDate(stock, now);
+    } catch (error) {
+      result.skipped += 1;
+      skipMessages.push(error instanceof Error ? error.message : '无法确认真实交易日，未写入追踪');
+      continue;
+    }
+    if (resolved.blockedReason) {
+      result.skipped += 1;
+      skipMessages.push(resolved.blockedReason);
+      continue;
+    }
+    if (shanghaiMinutes(now) < 9 * 60 + 30 && resolved.date < shanghaiDateKey(now)) preOpenDates.add(resolved.date);
+    const id = `${strategy}:${stock.fullCode}:${resolved.date}`;
+    const existing = records.find((record) => record.id === id);
+    if (existing) {
+      if (resolved.isFinal) {
+        if (applyFinalSnapshot(existing, stock, sentiment, nowIso)) result.updated += 1;
+      } else {
+        result.skipped += 1;
+        skipMessages.push(`${stock.name} ${resolved.date} 已有盘中记录，15:00 后再次触发将用最终收盘价更新`);
+      }
+      continue;
+    }
     records.push({ id, strategy, strategyName: STRATEGY_NAMES[strategy] || strategy, code: stock.code, fullCode: stock.fullCode, name: stock.name,
-      entryDate, entryPrice: stock.price, createdAt: new Date().toISOString(), industry: stock.industry,
-      entryChangePercent: stock.changePercent, entryTurnoverRate: stock.turnoverRate, qualityScore: stock.qualityScore, entrySentiment: sentiment });
-    added += 1;
+      entryDate: resolved.date, entryPrice: stock.price, createdAt: nowIso, industry: stock.industry,
+      entryChangePercent: stock.changePercent, entryTurnoverRate: stock.turnoverRate, qualityScore: stock.qualityScore,
+      entrySentiment: sentiment, dateValidatedAt: nowIso });
+    result.added += 1;
   }
-  if (added) await writeRecords(records.slice(-2000));
-  return added;
+  if (result.added || result.updated) await writeRecords(records.slice(-2000));
+  if (result.added && preOpenDates.size) {
+    result.message = `当前仍为上一交易日行情，已按真实交易日 ${Array.from(preOpenDates).sort().join('、')} 写入，不会记为今日`;
+  } else if (result.added && result.updated) {
+    result.message = `新增 ${result.added} 条追踪，并用盘后最终价更新 ${result.updated} 条当日记录`;
+  } else if (result.added) {
+    result.message = `已纳入 ${result.added} 条前向追踪`;
+  } else if (result.updated) {
+    result.message = `已用 15:00 后最终收盘快照更新 ${result.updated} 条当日记录`;
+  } else if (skipMessages.length) {
+    result.message = skipMessages[0];
+  }
+  return result;
 }
 const pct = (price: number, entryPrice: number) => (price / entryPrice - 1) * 100;
 
@@ -115,10 +227,95 @@ async function fetchHistoricalTurnover(fullCode: string): Promise<Map<string, nu
   }
 }
 
+function addDaysKey(dateKey: string, days: number): string {
+  const date = new Date(`${dateKey}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+function priceMatchesKline(entryPrice: number, close: number): boolean {
+  return Number.isFinite(entryPrice) && Number.isFinite(close) && Math.abs(entryPrice - close) <= Math.max(0.01, close * 0.003);
+}
+function clearSettlementFields(record: StrategyTrackRecord): void {
+  const keys: Array<keyof StrategyTrackRecord> = [
+    't1Date', 't1Close', 't1Return', 't1High', 't1HighReturn',
+    't3Date', 't3Close', 't3Return', 't5Date', 't5Close', 't5Return',
+    'maxProfit3', 'maxDrawdown3', 'disciplineOutcome', 'disciplineDetail',
+  ];
+  for (const key of keys) delete record[key];
+}
+const repairAttempts = new Set<string>();
+async function repairMisdatedEntries(
+  records: StrategyTrackRecord[],
+  today: string,
+  klineCache: Map<string, Awaited<ReturnType<typeof getRealKLine>>>,
+): Promise<{ changed: boolean; moved: boolean }> {
+  const earliest = addDaysKey(today, -7);
+  const latest = addDaysKey(today, 1);
+  let changed = false;
+  let moved = false;
+  for (const record of records) {
+    if (record.dateValidatedAt || record.entryDate < earliest || record.entryDate > latest) continue;
+    const attemptKey = `${record.id}:${record.entryDate}`;
+    if (repairAttempts.has(attemptKey)) continue;
+    repairAttempts.add(attemptKey);
+    let rows = klineCache.get(record.fullCode);
+    if (!rows) {
+      try {
+        rows = await getRealKLine(record.fullCode, 'day', 160);
+        klineCache.set(record.fullCode, rows);
+      } catch {
+        continue;
+      }
+    }
+    const exactIndex = rows.findIndex((row) => row.date.slice(0, 10) === record.entryDate);
+    const exactRow = exactIndex >= 0 ? rows[exactIndex] : null;
+    if (exactRow && priceMatchesKline(record.entryPrice, exactRow.close)) {
+      record.dateValidatedAt = new Date().toISOString();
+      changed = true;
+      continue;
+    }
+    let previousIndex = exactIndex > 0 ? exactIndex - 1 : -1;
+    if (exactIndex < 0) {
+      for (let index = rows.length - 1; index >= 0; index -= 1) {
+        if (rows[index].date.slice(0, 10) < record.entryDate) { previousIndex = index; break; }
+      }
+    }
+    const previousRow = previousIndex >= 0 ? rows[previousIndex] : null;
+    const previousChange = previousRow && previousIndex > 0 && rows[previousIndex - 1].close > 0
+      ? pct(previousRow.close, rows[previousIndex - 1].close)
+      : NaN;
+    const changeMatchesPrevious = Number.isFinite(record.entryChangePercent)
+      && Number.isFinite(previousChange)
+      && Math.abs(Number(record.entryChangePercent) - previousChange) <= 0.35;
+    const shouldMove = Boolean(previousRow)
+      && priceMatchesKline(record.entryPrice, previousRow!.close)
+      && (exactIndex < 0 || changeMatchesPrevious);
+    if (shouldMove && previousRow) {
+      record.entryDate = previousRow.date.slice(0, 10);
+      record.id = `${record.strategy}:${record.fullCode}:${record.entryDate}`;
+      record.entryPrice = previousRow.close;
+      if (Number.isFinite(previousChange)) record.entryChangePercent = previousChange;
+      clearSettlementFields(record);
+      record.updatedAt = new Date().toISOString();
+      record.dateValidatedAt = record.updatedAt;
+      moved = true;
+      changed = true;
+      continue;
+    }
+    if (exactIndex >= 0) {
+      record.dateValidatedAt = new Date().toISOString();
+      changed = true;
+    }
+  }
+  return { changed, moved };
+}
+
 export async function settleStrategyTracker(today: string): Promise<number> {
   const records = await readRecords();
-  let changed = 0;
   const klineCache = new Map<string, Awaited<ReturnType<typeof getRealKLine>>>();
+  const repair = await repairMisdatedEntries(records, today, klineCache);
+  let dirty = repair.changed;
+  let changed = 0;
   const turnoverCache = new Map<string, Promise<Map<string, number> | null>>();
   const loadTurnover = (fullCode: string) => {
     let pending = turnoverCache.get(fullCode);
@@ -135,7 +332,7 @@ export async function settleStrategyTracker(today: string): Promise<number> {
       let rows = klineCache.get(record.fullCode);
       if (!rows) { rows = await getRealKLine(record.fullCode, 'day', 160); klineCache.set(record.fullCode, rows); }
       const entryIndex = rows.findIndex((row) => row.date.slice(0, 10) === record.entryDate);
-      if (entryIndex < 0) { record.lastError = '真实日 K 中未找到入选日，请核对入选日期或复权口径'; continue; }
+      if (entryIndex < 0) { record.lastError = '真实日 K 中未找到入选日，请核对入选日期或复权口径'; dirty = true; continue; }
       if (typeof record.entryChangePercent !== 'number' || !Number.isFinite(record.entryChangePercent)) {
         const entryRow = rows[entryIndex];
         const previousRow = entryIndex > 0 ? rows[entryIndex - 1] : null;
@@ -190,10 +387,10 @@ export async function settleStrategyTracker(today: string): Promise<number> {
         const values = { t5Date: t5.date.slice(0, 10), t5Close: t5.close, t5Return: pct(t5.close, record.entryPrice) };
         for (const [key, value] of Object.entries(values)) if (record[key as keyof StrategyTrackRecord] !== value) { Object.assign(record, { [key]: value }); recordChanged = true; }
       }
-      delete record.lastError;
-      if (recordChanged) changed += 1;
-    } catch (error) { record.lastError = error instanceof Error ? error.message : '真实 K 线结算失败'; }
+      if (record.lastError) { delete record.lastError; dirty = true; }
+      if (recordChanged) { changed += 1; dirty = true; }
+    } catch (error) { record.lastError = error instanceof Error ? error.message : '真实 K 线结算失败'; dirty = true; }
   }
-  if (changed || records.some((record) => record.lastError)) await writeRecords(records);
+  if (dirty) await writeRecords(records);
   return changed;
 }
