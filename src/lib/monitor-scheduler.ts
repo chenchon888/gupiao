@@ -161,7 +161,13 @@ async function evaluateWaveSignals(stock: MonitorStockRecord, quote: RealQuoteDa
 async function scanPreset(strategy: QuantStrategyKey) {
   const definition = QUANT_STRATEGIES.find((item) => item.key === strategy);
   if (!definition) throw new Error(`未知策略 ${strategy}`);
-  return scanQuantMarket(strategy, { ...definition.params }, true);
+  return scanQuantMarket(strategy, { ...definition.params }, {
+    mainBoardOnly: true,
+    qualityEnabled: true,
+    mode: 'strict',
+    priceBand: 'all',
+    riskScan: false,
+  });
 }
 
 function reportLines(stocks: QuantScanItem[]): string {
@@ -207,6 +213,7 @@ export async function runMonitorScan(force = false): Promise<MonitorServerState>
     const alerts: AlertItem[] = [];
     const errors: string[] = [];
     const pool: StockPoolItem[] = [];
+    let anyHighestChanged = false;
     for (const stock of stocks) {
       try {
         const [quote, minutes] = await Promise.all([getRealQuote(stock.fullCode), getRealMinuteData(stock.fullCode)]);
@@ -229,14 +236,19 @@ export async function runMonitorScan(force = false): Promise<MonitorServerState>
           }
         }
         if (wave.highestChanged && stock.wave) {
-          stock.wave.highestPrice = Math.max(stock.wave.highestPrice || 0, quote.price);
-          stock.wave.highestAt = new Date().toISOString();
+          const previousHighest = stock.wave.highestPrice || 0;
+          const nextHighest = Math.max(previousHighest, quote.price);
+          if (nextHighest > previousHighest) {
+            stock.wave.highestPrice = nextHighest;
+            stock.wave.highestAt = new Date().toISOString();
+            anyHighestChanged = true;
+          }
         }
       } catch (error) {
         errors.push(`${stock.fullCode} ${stock.name}：${error instanceof Error ? error.message : '真实行情获取失败'}`);
       }
     }
-    if (stocks.some((stock) => stock.wave?.highestAt)) await writeMonitorStocks(stocks);
+    if (anyHighestChanged) await writeMonitorStocks(stocks);
     const now = Date.now();
     const fresh = alerts.filter((alert) => (singleton.state.cooldowns[`${alert.fullCode}:${alert.type}`] || 0) <= now);
     for (const alert of fresh) {
@@ -359,14 +371,14 @@ async function runScheduledTasks(): Promise<void> {
       await deliverReport('auction', '竞价战报', content);
       return `竞价战报完成，扫描 ${candidates.size} 只，命中 ${matches.length} 只`;
     }],
-    ['tail-report', singleton.state.settings.tailReportEnabled && minutes === 875 && due('tail-report'), async () => {
+    ['tail-report', singleton.state.settings.tailReportEnabled && minutes >= 875 && minutes <= 877 && due('tail-report'), async () => {
       const result = await scanPreset('tail_sniper');
       const stocks = result.stocks.filter((stock) => stock.aboveVwap).slice(0, 5);
       await trackStrategyResults('tail_sniper', stocks);
       await deliverReport('tail-report', '尾盘狙击战报', `### 尾盘 2:30 狙击 TOP5\n\n${stocks.length ? reportLines(stocks) : '暂无同时满足策略并站稳 VWAP 的标的'}${result.errors.length ? `\n\n复核警告 ${result.errors.length} 项` : ''}\n\n> 仅为真实行情筛选，不构成投资建议`);
       return `尾盘战报完成，推送 ${stocks.length} 只`;
     }],
-    ['close-report', singleton.state.settings.closeReportEnabled && minutes === 905 && due('close-report'), async () => {
+    ['close-report', singleton.state.settings.closeReportEnabled && minutes >= 905 && minutes <= 908 && due('close-report'), async () => {
       const dawn = await scanPreset('dawn');
       const firstNegative = await scanPreset('first_yin');
       const dawnStocks = dawn.stocks.slice(0, 10);
@@ -378,17 +390,17 @@ async function runScheduledTasks(): Promise<void> {
       await deliverReport('close-report', '盘后复盘池', `### 主板破晓\n\n${dawnStocks.length ? reportLines(dawnStocks) : '暂无候选'}\n\n### 涨停首阴低吸\n\n${negativeStocks.length ? reportLines(negativeStocks) : '暂无候选'}\n\n> 前 ${combined.length} 只已流转到次日竞价观察池；数据来自真实行情与历史 K 线，不构成投资建议`);
       return `盘后复盘完成，破晓 ${dawnStocks.length} 只，首阴 ${negativeStocks.length} 只，观察池 ${combined.length} 只`;
     }],
-    ['strategy-settle', minutes === 910 && due('strategy-settle'), async () => `策略前向结算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
+    ['strategy-settle', minutes >= 910 && minutes <= 913 && due('strategy-settle'), async () => `策略前向结算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
     ['holdings-risk-noon', minutes === 725 && due('holdings-risk-noon'), async () => {
       const result = await scanHoldingsRisk(now);
       return `持仓午间公告扫描完成，${result.checked} 只，命中 ${result.hits.length} 只${result.errors.length ? `，${result.errors.length} 项失败` : ''}`;
     }],
-    ['strategy-settle-retry', minutes === 930 && due('strategy-settle-retry'), async () => `15:30 到期记录二次补算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
-    ['holdings-risk-close', minutes === 930 && due('holdings-risk-close'), async () => {
+    ['strategy-settle-retry', minutes >= 930 && minutes <= 934 && due('strategy-settle-retry'), async () => `15:30 到期记录二次补算完成，更新 ${await settleStrategyTracker(date)} 条记录`],
+    ['holdings-risk-close', minutes >= 932 && minutes <= 936 && due('holdings-risk-close'), async () => {
       const result = await scanHoldingsRisk(now);
       return `持仓盘后公告扫描完成，${result.checked} 只，命中 ${result.hits.length} 只${result.errors.length ? `，${result.errors.length} 项失败` : ''}`;
     }],
-    ['weekly-backup', new Date(`${date}T12:00:00+08:00`).getUTCDay() === 5 && minutes === 930 && due('weekly-backup'), async () => {
+    ['weekly-backup', new Date(`${date}T12:00:00+08:00`).getUTCDay() === 5 && minutes >= 935 && minutes <= 940 && due('weekly-backup'), async () => {
       const result = await runWeeklyBackup(date);
       return `周五自动备份完成：${result.copied.length} 个文件，目录 ${result.directory}`;
     }],

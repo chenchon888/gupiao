@@ -3,7 +3,7 @@ import path from 'node:path';
 import { getRealKLine, getRealQuote } from '@/lib/real-stock-api';
 import { writeJsonAtomic } from '@/lib/monitor-store';
 import { getMarketSentiment, type MarketSentiment } from '@/lib/market-sentiment';
-import { fetchExternalJson, shanghaiDateKey, toEastmoneySecId } from '@/lib/a-share';
+import { fetchExternalJson, isAShareTradingDay, shanghaiDateKey, toEastmoneySecId } from '@/lib/a-share';
 import type { QuantScanItem } from '@/lib/quant-api';
 
 export type DisciplineOutcome = '达标止盈' | '触发止损' | '震荡持有';
@@ -94,7 +94,7 @@ export async function getStrategyTracker() {
   } catch {
     // 历史日期修复失败不阻断账本读取，后续结算会继续尝试。
   }
-  return { records: records.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 500), summaries: summarizeStrategyTracker(records), total: records.length };
+  return { records: records.sort((a, b) => b.entryDate.localeCompare(a.entryDate) || b.createdAt.localeCompare(a.createdAt)).slice(0, 500), summaries: summarizeStrategyTracker(records), total: records.length };
 }
 function shanghaiMinutes(now: Date): number {
   const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
@@ -102,26 +102,30 @@ function shanghaiMinutes(now: Date): number {
   return Number(values.hour) * 60 + Number(values.minute);
 }
 function parseQuoteDate(updateTime: string): string | null {
-  const match = updateTime.match(/^(\d{4})\/(\d{2})\/(\d{2})/);
-  return match ? `${match[1]}-${match[2]}-${match[3]}` : null;
+  const match = updateTime.trim().match(/^(\d{4})[/-](\d{2})[/-](\d{2})(?:[ T]|$)/);
+  if (!match) return null;
+  const key = `${match[1]}-${match[2]}-${match[3]}`;
+  const parsed = new Date(`${key}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === key ? key : null;
 }
 async function resolveSnapshotDate(stock: TrackStock, now: Date): Promise<{ date: string; isFinal: boolean; blockedReason?: string }> {
   const [quote, rows] = await Promise.all([
     getRealQuote(stock.fullCode).catch(() => null),
     getRealKLine(stock.fullCode, 'day', 8).catch(() => []),
   ]);
-  const quoteDate = quote ? parseQuoteDate(quote.updateTime) : null;
-  const klineDate = rows.length ? rows[rows.length - 1].date.slice(0, 10) : null;
-  const dates = [quoteDate, klineDate].filter((value): value is string => Boolean(value)).sort();
-  const date = dates[dates.length - 1];
-  if (!date) throw new Error('无法确认该标的真实行情交易日');
   const today = shanghaiDateKey(now);
   const minutes = shanghaiMinutes(now);
+  const quoteDate = quote ? parseQuoteDate(quote.updateTime) : null;
+  const klineDate = rows.length ? rows[rows.length - 1].date.slice(0, 10) : null;
+  const quoteTrusted = quoteDate !== null && isAShareTradingDay(now) && minutes >= 9 * 60 + 30;
+  let date = klineDate || (quoteTrusted ? quoteDate : null);
+  if (quoteTrusted && quoteDate && (!date || quoteDate > date)) date = quoteDate;
+  if (!date) throw new Error('无法确认该标的真实行情交易日');
   if (date > today) return { date, isFinal: false, blockedReason: `行情日期 ${date} 晚于服务器交易日 ${today}，已拒绝写入` };
   if (minutes < 9 * 60 + 30 && date === today) {
     return { date, isFinal: false, blockedReason: `北京时间 09:30 前行情尚未进入真实交易时段，不生成 ${today} 的追踪记录` };
   }
-  return { date, isFinal: minutes >= 15 * 60 && date === today };
+  return { date, isFinal: date < today || (date === today && minutes >= 15 * 60) };
 }
 function applyFinalSnapshot(record: StrategyTrackRecord, stock: TrackStock, sentiment: MarketSentiment['level'] | undefined, nowIso: string): boolean {
   let changed = false;
@@ -251,13 +255,15 @@ async function repairMisdatedEntries(
 ): Promise<{ changed: boolean; moved: boolean }> {
   const earliest = addDaysKey(today, -7);
   const latest = addDaysKey(today, 1);
+  const minutes = shanghaiMinutes(new Date());
+  const canValidate = (dateKey: string) => dateKey < today || minutes >= 15 * 60;
   let changed = false;
   let moved = false;
-  for (const record of records) {
+  for (let index = 0; index < records.length; index += 1) {
+    const record = records[index];
     if (record.dateValidatedAt || record.entryDate < earliest || record.entryDate > latest) continue;
     const attemptKey = `${record.id}:${record.entryDate}`;
     if (repairAttempts.has(attemptKey)) continue;
-    repairAttempts.add(attemptKey);
     let rows = klineCache.get(record.fullCode);
     if (!rows) {
       try {
@@ -267,17 +273,20 @@ async function repairMisdatedEntries(
         continue;
       }
     }
+    repairAttempts.add(attemptKey);
     const exactIndex = rows.findIndex((row) => row.date.slice(0, 10) === record.entryDate);
     const exactRow = exactIndex >= 0 ? rows[exactIndex] : null;
     if (exactRow && priceMatchesKline(record.entryPrice, exactRow.close)) {
-      record.dateValidatedAt = new Date().toISOString();
-      changed = true;
+      if (canValidate(record.entryDate)) {
+        record.dateValidatedAt = new Date().toISOString();
+        changed = true;
+      }
       continue;
     }
     let previousIndex = exactIndex > 0 ? exactIndex - 1 : -1;
     if (exactIndex < 0) {
-      for (let index = rows.length - 1; index >= 0; index -= 1) {
-        if (rows[index].date.slice(0, 10) < record.entryDate) { previousIndex = index; break; }
+      for (let rowIndex = rows.length - 1; rowIndex >= 0; rowIndex -= 1) {
+        if (rows[rowIndex].date.slice(0, 10) < record.entryDate) { previousIndex = rowIndex; break; }
       }
     }
     const previousRow = previousIndex >= 0 ? rows[previousIndex] : null;
@@ -291,18 +300,29 @@ async function repairMisdatedEntries(
       && priceMatchesKline(record.entryPrice, previousRow!.close)
       && (exactIndex < 0 || changeMatchesPrevious);
     if (shouldMove && previousRow) {
-      record.entryDate = previousRow.date.slice(0, 10);
-      record.id = `${record.strategy}:${record.fullCode}:${record.entryDate}`;
+      const previousDate = previousRow.date.slice(0, 10);
+      const targetId = `${record.strategy}:${record.fullCode}:${previousDate}`;
+      const duplicate = records.find((candidate) => candidate !== record && candidate.id === targetId);
+      if (duplicate) {
+        records.splice(index, 1);
+        index -= 1;
+        changed = true;
+        continue;
+      }
+      record.entryDate = previousDate;
+      record.id = targetId;
+      record.createdAt = `${record.entryDate}T15:05:00+08:00`;
       record.entryPrice = previousRow.close;
       if (Number.isFinite(previousChange)) record.entryChangePercent = previousChange;
       clearSettlementFields(record);
       record.updatedAt = new Date().toISOString();
-      record.dateValidatedAt = record.updatedAt;
+      if (canValidate(record.entryDate)) record.dateValidatedAt = record.updatedAt;
+      else delete record.dateValidatedAt;
       moved = true;
       changed = true;
       continue;
     }
-    if (exactIndex >= 0) {
+    if (exactIndex >= 0 && canValidate(record.entryDate)) {
       record.dateValidatedAt = new Date().toISOString();
       changed = true;
     }
