@@ -74,6 +74,133 @@ async function notifyRed(record: HoldingRecord, price: number, reasons: HoldingR
   return sendMarkdownMessage(`${record.name} 持仓风险`, redAlertContent(record, price, reasons, breakEven, netPercent));
 }
 
+interface HoldingDiagnosis {
+  status: HoldingStatus;
+  reasons: HoldingReason[];
+  patch: Partial<HoldingRecord>;
+  price: number;
+  breakEven: number;
+  netPercent: number;
+}
+
+async function diagnoseHoldingRecord(record: HoldingRecord, now: Date, tailCheck: boolean): Promise<HoldingDiagnosis> {
+  const [quote, minutes, kline] = await Promise.all([
+    getRealQuote(record.fullCode),
+    getRealMinuteData(record.fullCode).catch(() => []),
+    getRealKLine(record.fullCode, 'day', 15).catch(() => []),
+  ]);
+  if (!quote.price || quote.price <= 0) throw new Error('真实行情未返回有效现价');
+  const today = shanghaiDateKey(now);
+  const latestMinute = minutes[minutes.length - 1];
+  const vwap = latestMinute?.avgPrice || (quote.volume > 0 ? quote.amount / quote.volume : 0);
+  const rows = appendCurrentPrice(kline, quote);
+  const ma5 = rows.length >= 5 ? average(rows.slice(-5).map((row) => row.close)) : 0;
+  const ma10 = rows.length >= 10 ? average(rows.slice(-10).map((row) => row.close)) : 0;
+  const economics = calculateHoldingEconomics(record, quote.price);
+  const holdingDays = getHoldingTradingDays(record.buyDate, today);
+  const previousHighest = record.highestPrice && record.highestPrice > 0 ? record.highestPrice : record.costPrice;
+  const highestPrice = Math.max(previousHighest, quote.price);
+  const drawdownFromHigh = highestPrice > 0 ? (highestPrice - quote.price) / highestPrice * 100 : 0;
+  const maxProfitPercent = (highestPrice / record.costPrice - 1) * 100;
+  const volumeMultiple = minuteVolumeMultiple(minutes);
+  const dropFromDayHigh = quote.high > 0 ? (quote.high - quote.price) / quote.high * 100 : 0;
+
+  const red: HoldingReason[] = [];
+  if (
+    (quote.turnoverRate > record.turnoverLimit || (volumeMultiple >= record.volumeMultiple && volumeMultiple > 0))
+    && dropFromDayHigh > record.churnDrawdownPercent
+    && quote.price < vwap
+  ) {
+    const trigger = quote.turnoverRate > record.turnoverLimit
+      ? `换手率 ${quote.turnoverRate.toFixed(2)}% 超过 ${record.turnoverLimit.toFixed(1)}%`
+      : `当前分钟量达到前 5 分钟均量 ${volumeMultiple.toFixed(2)} 倍`;
+    red.push({ key: 'churn', label: '放量回落', detail: `${trigger}，较日内高点回落 ${dropFromDayHigh.toFixed(2)}%，且低于 VWAP ${vwap.toFixed(3)}` });
+  }
+  if (maxProfitPercent >= record.highProfitTrigger && drawdownFromHigh >= record.highDrawdownPercent) {
+    red.push({ key: 'trailing', label: '高点回撤', detail: `建仓后最高浮盈 ${maxProfitPercent.toFixed(2)}%，现价较最高价 ${highestPrice.toFixed(3)} 回撤 ${drawdownFromHigh.toFixed(2)}%` });
+  }
+  if (quote.price <= economics.lowerPrice || economics.netProfitPercent <= record.lowerPercent) {
+    red.push({ key: 'floor', label: '下限阈值触发', detail: `现价 ${quote.price.toFixed(3)}，参考下限 ${economics.lowerPrice.toFixed(3)}，扣费后净亏损 ${economics.netProfitPercent.toFixed(2)}%` });
+  }
+  if (tailCheck && ((ma5 > 0 && quote.price < ma5) || (ma10 > 0 && quote.price < ma10))) {
+    red.push({ key: 'tail_ma', label: '尾盘均线破位', detail: `尾盘现价 ${quote.price.toFixed(3)} 低于 ${[ma5 > 0 && quote.price < ma5 ? `MA5 ${ma5.toFixed(3)}` : '', ma10 > 0 && quote.price < ma10 ? `MA10 ${ma10.toFixed(3)}` : ''].filter(Boolean).join('、')}` });
+  }
+
+  const yellow: HoldingReason[] = [];
+  if (ma5 > 0 && quote.price < ma5) {
+    yellow.push({ key: 'below_ma5', label: '低于 MA5', detail: `现价 ${quote.price.toFixed(3)} 低于 MA5 ${ma5.toFixed(3)}` });
+  }
+  if (ma10 > 0 && quote.price < ma10) {
+    yellow.push({ key: 'below_ma10', label: '低于 MA10', detail: `现价 ${quote.price.toFixed(3)} 低于 MA10 ${ma10.toFixed(3)}` });
+  }
+  if (vwap > 0 && quote.price < vwap) {
+    yellow.push({ key: 'below_vwap', label: '低于 VWAP', detail: `现价 ${quote.price.toFixed(3)} 低于分时均价 ${vwap.toFixed(3)}` });
+  }
+  if (ma5 <= 0 || ma10 <= 0 || vwap <= 0) {
+    yellow.push({ key: 'insufficient_reference', label: '参考数据不足', detail: 'MA5、MA10 或 VWAP 尚未形成，无法确认站稳均线与 VWAP' });
+  }
+  if (holdingDays >= record.staleTradingDays && economics.netProfitPercent < record.staleProfitPercent) {
+    yellow.push({ key: 'stale', label: '横盘滞涨', detail: `已持有 ${holdingDays} 个交易日，扣费后累计收益 ${economics.netProfitPercent.toFixed(2)}%，低于 ${record.staleProfitPercent.toFixed(2)}%` });
+  }
+
+  const status: HoldingStatus = red.length ? 'red' : yellow.length ? 'yellow' : 'green';
+  const reasons = red.length ? red : yellow;
+  return {
+    status,
+    reasons,
+    price: quote.price,
+    breakEven: economics.breakEvenPrice,
+    netPercent: economics.netProfitPercent,
+    patch: {
+      highestPrice,
+      highestAt: highestPrice > previousHighest ? now.toISOString() : record.highestAt,
+      lastStatus: status,
+      lastReasons: reasons.map((reason) => reason.label),
+      lastPrice: quote.price,
+      lastChangePercent: quote.changePercent,
+      lastVwap: vwap,
+      lastMa5: ma5 || undefined,
+      lastMa10: ma10 || undefined,
+      lastBreakEvenPrice: economics.breakEvenPrice,
+      lastLowerPrice: economics.lowerPrice,
+      lastMarketValue: economics.marketValue,
+      lastNetProfit: economics.netProfit,
+      lastNetProfitPercent: economics.netProfitPercent,
+      lastHoldingDays: holdingDays,
+      lastT1Available: isHoldingT1Available(record.buyDate, today),
+      lastEvaluatedAt: now.toISOString(),
+      lastError: minutes.length ? undefined : '分时行情不可用，VWAP 使用当日成交额/成交量计算，分钟放量未参与判断',
+    },
+  };
+}
+
+function isTailCheckWindow(now: Date): boolean {
+  const clock = shanghaiClock(now);
+  return clock >= 880 && clock <= 900;
+}
+
+export async function refreshHoldingDiagnostic(id: string, now = new Date()): Promise<HoldingRecord | null> {
+  const ledger = await readHoldingsLedger();
+  const record = ledger.records.find((item) => item.id === id);
+  if (!record) return null;
+
+  let patch: Partial<HoldingRecord>;
+  try {
+    patch = (await diagnoseHoldingRecord(record, now, isTailCheckWindow(now))).patch;
+  } catch (error) {
+    patch = {
+      lastError: error instanceof Error ? error.message : '真实行情诊断失败',
+      lastEvaluatedAt: now.toISOString(),
+    };
+  }
+
+  await withHoldingsLedger((current) => {
+    const target = current.records.find((item) => item.id === id);
+    if (target) Object.assign(target, patch);
+  });
+  return (await readHoldingsLedger()).records.find((item) => item.id === id) ?? null;
+}
+
 export async function scanHoldingsDiagnostics(now = new Date(), options: { tailCheck?: boolean } = {}): Promise<HoldingScanResult> {
   const tailCheck = options.tailCheck === true;
   const ledger = await readHoldingsLedger();
@@ -84,91 +211,26 @@ export async function scanHoldingsDiagnostics(now = new Date(), options: { tailC
   const updates = new Map<string, Partial<HoldingRecord>>();
   const errors: string[] = [];
   const pendingAlerts: Array<{ id: string; key: string; record: HoldingRecord; price: number; reasons: HoldingReason[]; breakEven: number; netPercent: number }> = [];
-  const clock = shanghaiClock(now);
-  const today = shanghaiDateKey(now);
 
   for (const record of ledger.records) {
     try {
-      const [quote, minutes, kline] = await Promise.all([
-        getRealQuote(record.fullCode),
-        getRealMinuteData(record.fullCode).catch(() => []),
-        getRealKLine(record.fullCode, 'day', 15).catch(() => []),
-      ]);
-      if (!quote.price || quote.price <= 0) throw new Error('真实行情未返回有效现价');
-      const latestMinute = minutes[minutes.length - 1];
-      const vwap = latestMinute?.avgPrice || (quote.volume > 0 ? quote.amount / quote.volume : 0);
-      const rows = appendCurrentPrice(kline, quote);
-      const ma5 = rows.length >= 5 ? average(rows.slice(-5).map((row) => row.close)) : 0;
-      const ma10 = rows.length >= 10 ? average(rows.slice(-10).map((row) => row.close)) : 0;
-      const economics = calculateHoldingEconomics(record, quote.price);
-      const holdingDays = getHoldingTradingDays(record.buyDate, today);
-      const previousHighest = record.highestPrice && record.highestPrice > 0 ? record.highestPrice : record.costPrice;
-      const highestPrice = Math.max(previousHighest, quote.price);
-      const drawdownFromHigh = highestPrice > 0 ? (highestPrice - quote.price) / highestPrice * 100 : 0;
-      const maxProfitPercent = (highestPrice / record.costPrice - 1) * 100;
-      const volumeMultiple = minuteVolumeMultiple(minutes);
-      const dropFromDayHigh = quote.high > 0 ? (quote.high - quote.price) / quote.high * 100 : 0;
-
-      const red: HoldingReason[] = [];
-      if (
-        (quote.turnoverRate > record.turnoverLimit || (volumeMultiple >= record.volumeMultiple && volumeMultiple > 0))
-        && dropFromDayHigh > record.churnDrawdownPercent
-        && quote.price < vwap
-      ) {
-        const trigger = quote.turnoverRate > record.turnoverLimit
-          ? `换手率 ${quote.turnoverRate.toFixed(2)}% 超过 ${record.turnoverLimit.toFixed(1)}%`
-          : `当前分钟量达到前 5 分钟均量 ${volumeMultiple.toFixed(2)} 倍`;
-        red.push({ key: 'churn', label: '放量回落', detail: `${trigger}，较日内高点回落 ${dropFromDayHigh.toFixed(2)}%，且低于 VWAP ${vwap.toFixed(3)}` });
+      const diagnosis = await diagnoseHoldingRecord(record, now, tailCheck);
+      updates.set(record.id, diagnosis.patch);
+      if (diagnosis.status === 'red') {
+        pendingAlerts.push({
+          id: record.id,
+          key: diagnosis.reasons.map((reason) => reason.key).sort().join('+'),
+          record,
+          price: diagnosis.price,
+          reasons: diagnosis.reasons,
+          breakEven: diagnosis.breakEven,
+          netPercent: diagnosis.netPercent,
+        });
       }
-      if (maxProfitPercent >= record.highProfitTrigger && drawdownFromHigh >= record.highDrawdownPercent) {
-        red.push({ key: 'trailing', label: '高点回撤', detail: `建仓后最高浮盈 ${maxProfitPercent.toFixed(2)}%，现价较最高价 ${highestPrice.toFixed(3)} 回撤 ${drawdownFromHigh.toFixed(2)}%` });
-      }
-      if (quote.price <= economics.lowerPrice || economics.netProfitPercent <= record.lowerPercent) {
-        red.push({ key: 'floor', label: '下限阈值触发', detail: `现价 ${quote.price.toFixed(3)}，参考下限 ${economics.lowerPrice.toFixed(3)}，扣费后净亏损 ${economics.netProfitPercent.toFixed(2)}%` });
-      }
-      if (tailCheck && ((ma5 > 0 && quote.price < ma5) || (ma10 > 0 && quote.price < ma10))) {
-        red.push({ key: 'tail_ma', label: '尾盘均线破位', detail: `14:40 现价低于 ${[ma5 > 0 && quote.price < ma5 ? `MA5 ${ma5.toFixed(3)}` : '', ma10 > 0 && quote.price < ma10 ? `MA10 ${ma10.toFixed(3)}` : ''].filter(Boolean).join('、')}` });
-      }
-
-      const yellow: HoldingReason[] = [];
-      if (!tailCheck && clock < 880) {
-        if (ma5 > 0 && quote.price < ma5) yellow.push({ key: 'below_ma5', label: '低于 MA5', detail: `现价 ${quote.price.toFixed(3)} 低于 MA5 ${ma5.toFixed(3)}` });
-        if (vwap > 0 && (vwap - quote.price) / vwap * 100 > 1.5) {
-          yellow.push({ key: 'below_vwap', label: '低于 VWAP 超 1.5%', detail: `现价低于分时均价 ${((vwap - quote.price) / vwap * 100).toFixed(2)}%` });
-        }
-      }
-      if (holdingDays >= record.staleTradingDays && economics.netProfitPercent < record.staleProfitPercent) {
-        yellow.push({ key: 'stale', label: '横盘滞涨', detail: `已持有 ${holdingDays} 个交易日，扣费后累计收益 ${economics.netProfitPercent.toFixed(2)}%，低于 ${record.staleProfitPercent.toFixed(2)}%` });
-      }
-
-      const status: HoldingStatus = red.length ? 'red' : yellow.length ? 'yellow' : 'green';
-      const reasons = red.length ? red : yellow;
-      const patch: Partial<HoldingRecord> = {
-        highestPrice,
-        highestAt: highestPrice > previousHighest ? new Date().toISOString() : record.highestAt,
-        lastStatus: status,
-        lastReasons: reasons.map((reason) => reason.label),
-        lastPrice: quote.price,
-        lastChangePercent: quote.changePercent,
-        lastVwap: vwap,
-        lastMa5: ma5 || undefined,
-        lastMa10: ma10 || undefined,
-        lastBreakEvenPrice: economics.breakEvenPrice,
-        lastLowerPrice: economics.lowerPrice,
-        lastMarketValue: economics.marketValue,
-        lastNetProfit: economics.netProfit,
-        lastNetProfitPercent: economics.netProfitPercent,
-        lastHoldingDays: holdingDays,
-        lastT1Available: isHoldingT1Available(record.buyDate, today),
-        lastEvaluatedAt: new Date().toISOString(),
-        lastError: minutes.length ? undefined : '分时行情不可用，VWAP 使用当日成交额/成交量计算，分钟放量未参与判断',
-      };
-      updates.set(record.id, patch);
-      if (status === 'red') pendingAlerts.push({ id: record.id, key: red.map((reason) => reason.key).sort().join('+'), record, price: quote.price, reasons: red, breakEven: economics.breakEvenPrice, netPercent: economics.netProfitPercent });
     } catch (error) {
       const message = error instanceof Error ? error.message : '真实行情诊断失败';
       errors.push(`${record.name}（${record.code}）：${message}`);
-      updates.set(record.id, { lastError: message, lastEvaluatedAt: new Date().toISOString() });
+      updates.set(record.id, { lastError: message, lastEvaluatedAt: now.toISOString() });
     }
   }
 

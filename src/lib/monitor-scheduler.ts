@@ -445,7 +445,8 @@ export async function startMonitorScheduler(): Promise<void> {
       if (minute !== singleton.lastHoldingsMinute && !singleton.holdingsRunning) {
         singleton.lastHoldingsMinute = minute;
         singleton.holdingsRunning = true;
-        void scanHoldingsDiagnostics(now, { tailCheck: shanghaiMinutes(now) === 880 })
+        const holdingsMinutes = shanghaiMinutes(now);
+        void scanHoldingsDiagnostics(now, { tailCheck: holdingsMinutes >= 880 && holdingsMinutes <= 900 })
           .catch((error: unknown) => console.error('[Holdings] 持仓台账诊断失败', error))
           .finally(() => { singleton.holdingsRunning = false; });
       }

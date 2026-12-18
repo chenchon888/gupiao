@@ -9,7 +9,7 @@ import {
   type HoldingCostMode,
   type HoldingInput,
 } from '@/lib/holdings-store';
-import { scanHoldingsDiagnostics, scanHoldingsRisk } from '@/lib/holdings-monitor';
+import { refreshHoldingDiagnostic, scanHoldingsDiagnostics, scanHoldingsRisk } from '@/lib/holdings-monitor';
 import type { FeePreset } from '@/lib/sim-trading-core';
 
 export const dynamic = 'force-dynamic';
@@ -83,7 +83,8 @@ export async function POST(request: Request) {
       staleProfitPercent: numeric(body.staleProfitPercent),
       currentPrice: quote.price,
     };
-    const record = await createHolding(input);
+    const created = await createHolding(input);
+    const record = await refreshHoldingDiagnostic(created.id) ?? created;
     const ledger = await readHoldingsLedger();
     return NextResponse.json({ success: true, data: { record, records: ledger.records, summary: buildHoldingsSummary(ledger.records) } }, { status: 201 });
   } catch (error) {
@@ -105,7 +106,8 @@ export async function PUT(request: Request) {
     if (body.buyDate !== undefined) patch.buyDate = String(body.buyDate);
     if (body.costMode !== undefined) patch.costMode = costMode(body.costMode);
     if (body.feePreset !== undefined) patch.feePreset = feePreset(body.feePreset);
-    const record = await updateHolding(id, patch);
+    const updated = await updateHolding(id, patch);
+    const record = await refreshHoldingDiagnostic(updated.id) ?? updated;
     const ledger = await readHoldingsLedger();
     return NextResponse.json({ success: true, data: { record, records: ledger.records, summary: buildHoldingsSummary(ledger.records) } });
   } catch (error) {
