@@ -128,13 +128,13 @@ async function diagnoseHoldingRecord(record: HoldingRecord, now: Date, tailCheck
 
   const yellow: HoldingReason[] = [];
   if (ma5 > 0 && quote.price < ma5) {
-    yellow.push({ key: 'below_ma5', label: '低于 MA5', detail: `现价 ${quote.price.toFixed(3)} 低于 MA5 ${ma5.toFixed(3)}` });
+    yellow.push({ key: 'below_ma5', label: '低于 MA5，待尾盘确认', detail: `现价 ${quote.price.toFixed(3)} 低于 MA5 ${ma5.toFixed(3)}` });
   }
   if (ma10 > 0 && quote.price < ma10) {
-    yellow.push({ key: 'below_ma10', label: '低于 MA10', detail: `现价 ${quote.price.toFixed(3)} 低于 MA10 ${ma10.toFixed(3)}` });
+    yellow.push({ key: 'below_ma10', label: '低于 MA10，待尾盘确认', detail: `现价 ${quote.price.toFixed(3)} 低于 MA10 ${ma10.toFixed(3)}` });
   }
   if (vwap > 0 && quote.price < vwap) {
-    yellow.push({ key: 'below_vwap', label: '低于 VWAP', detail: `现价 ${quote.price.toFixed(3)} 低于分时均价 ${vwap.toFixed(3)}` });
+    yellow.push({ key: 'below_vwap', label: '低于 VWAP，观察中', detail: `现价 ${quote.price.toFixed(3)} 低于分时均价 ${vwap.toFixed(3)}` });
   }
   if (ma5 <= 0 || ma10 <= 0 || vwap <= 0) {
     yellow.push({ key: 'insufficient_reference', label: '参考数据不足', detail: 'MA5、MA10 或 VWAP 尚未形成，无法确认站稳均线与 VWAP' });

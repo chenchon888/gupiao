@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Activity, AlertTriangle, Calculator, Copy, Download,
-  CircleHelp, Loader2, Pencil, Plus, RefreshCw, ShieldAlert, Trash2, WalletCards,
+  Activity, AlertTriangle, Calculator, ChevronDown, Copy, Download,
+  CircleHelp, Loader2, Pencil, Plus, RefreshCw, ShieldAlert, SlidersHorizontal, Trash2, WalletCards,
 } from 'lucide-react';
 import { StockHeader } from '@/components/stock-header';
 import { Badge } from '@/components/ui/badge';
@@ -13,6 +13,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import type { HoldingRecord, HoldingsSummary } from '@/lib/holdings-store';
+import type { FeePreset } from '@/lib/sim-trading-core';
+import { calculateFees } from '@/lib/sim-trading-core';
 import type { SupportReport } from '@/lib/support-calc';
 import { copyTextToClipboard, downloadTextFile, exportFileStamp, formatHoldingsSnapshotExport } from '@/lib/export-formatter';
 
@@ -21,12 +23,7 @@ interface LedgerData {
   summary: HoldingsSummary;
 }
 
-interface EditForm {
-  costPrice: string;
-  quantity: string;
-  buyDate: string;
-  costMode: 'account' | 'trade';
-  feePreset: 'low' | 'standard' | 'etf';
+interface RiskFields {
   lowerPercent: string;
   lowerPrice: string;
   highProfitTrigger: string;
@@ -36,6 +33,111 @@ interface EditForm {
   churnDrawdownPercent: string;
   staleTradingDays: string;
   staleProfitPercent: string;
+}
+
+interface EditForm extends RiskFields {
+  costPrice: string;
+  quantity: string;
+  buyDate: string;
+  costMode: 'account' | 'trade';
+  feePreset: FeePreset;
+}
+
+interface CreateForm extends EditForm {
+  code: string;
+}
+
+interface RiskPreset {
+  key: string;
+  label: string;
+  hint: string;
+  lowerPercent: string;
+  highProfitTrigger: string;
+  highDrawdownPercent: string;
+  staleTradingDays: string;
+}
+
+const RISK_PRESETS: RiskPreset[] = [
+  { key: 'short', label: '短线', hint: '-4% / +8%', lowerPercent: '-4', highProfitTrigger: '8', highDrawdownPercent: '2.5', staleTradingDays: '3' },
+  { key: 'swing', label: '波段', hint: '-6% / +12%', lowerPercent: '-6', highProfitTrigger: '12', highDrawdownPercent: '3.5', staleTradingDays: '5' },
+  { key: 'steady', label: '稳健', hint: '-8% / +15%', lowerPercent: '-8', highProfitTrigger: '15', highDrawdownPercent: '5', staleTradingDays: '10' },
+];
+
+function defaultCreateForm(code = ''): CreateForm {
+  return {
+    code,
+    costPrice: '',
+    quantity: '100',
+    buyDate: '',
+    costMode: 'account',
+    feePreset: 'low',
+    lowerPercent: '-6',
+    lowerPrice: '',
+    highProfitTrigger: '12',
+    highDrawdownPercent: '3.5',
+    turnoverLimit: '15',
+    volumeMultiple: '2.5',
+    churnDrawdownPercent: '2.5',
+    staleTradingDays: '5',
+    staleProfitPercent: '1',
+  };
+}
+
+interface PreviewEconomics {
+  breakEven: number;
+  lowerPrice: number;
+  totalCost: number;
+  maxLoss: number;
+  maxLossPercent: number;
+}
+
+function numberOrUndefined(value: string): number | undefined {
+  if (!value.trim()) return undefined;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function buildPreview(form: {
+  costPrice: string;
+  quantity: string;
+  costMode: 'account' | 'trade';
+  feePreset: FeePreset;
+  lowerPercent: string;
+  lowerPrice: string;
+}): PreviewEconomics | null {
+  const costPrice = Number(form.costPrice);
+  const quantity = Math.floor(Number(form.quantity));
+  if (!Number.isFinite(costPrice) || costPrice <= 0 || !Number.isFinite(quantity) || quantity <= 0) return null;
+
+  const buyGross = costPrice * quantity;
+  const buyFees = form.costMode === 'trade' ? calculateFees(buyGross, 'BUY', form.feePreset).total : 0;
+  const totalCost = buyGross + buyFees;
+
+  let breakEven = costPrice;
+  for (let index = 0; index < 10; index += 1) {
+    const sellFees = calculateFees(breakEven * quantity, 'SELL', form.feePreset).total;
+    breakEven = (totalCost + sellFees) / quantity;
+  }
+
+  const parsedPercent = Number(form.lowerPercent);
+  const lowerPercent = form.lowerPercent.trim() && Number.isFinite(parsedPercent)
+    ? Math.min(-0.1, Math.max(-50, parsedPercent))
+    : -4.5;
+  const customLower = Number(form.lowerPrice);
+  const lowerPrice = Number.isFinite(customLower) && customLower > 0
+    ? customLower
+    : breakEven * (1 + lowerPercent / 100);
+  if (!Number.isFinite(lowerPrice) || lowerPrice <= 0) return null;
+
+  const sellFees = calculateFees(lowerPrice * quantity, 'SELL', form.feePreset).total;
+  const maxLoss = lowerPrice * quantity - sellFees - totalCost;
+  return {
+    breakEven,
+    lowerPrice,
+    totalCost,
+    maxLoss,
+    maxLossPercent: totalCost > 0 ? (maxLoss / totalCost) * 100 : 0,
+  };
 }
 
 const EMPTY_SUMMARY: HoldingsSummary = {
@@ -83,6 +185,93 @@ function ThresholdField({ label, value, onChange, suffix }: { label: string; val
   return <label className="space-y-1 text-xs"><span className="text-muted-foreground">{label}{suffix ? `（${suffix}）` : ''}</span><Input type="number" value={value} onChange={(event) => onChange(event.target.value)} className="h-8 tabular-nums" /></label>;
 }
 
+function RiskPresetButtons({ value, onApply }: { value: RiskFields; onApply: (patch: Partial<RiskFields>) => void }) {
+  const active = RISK_PRESETS.find((preset) => (
+    !value.lowerPrice
+    && Number(value.lowerPercent) === Number(preset.lowerPercent)
+    && Number(value.highProfitTrigger) === Number(preset.highProfitTrigger)
+    && Number(value.highDrawdownPercent) === Number(preset.highDrawdownPercent)
+    && Number(value.staleTradingDays) === Number(preset.staleTradingDays)
+  ));
+  return (
+    <div className="space-y-2 rounded-md border border-border/70 bg-muted/20 p-3">
+      <div className="flex items-center gap-2 text-xs font-medium"><SlidersHorizontal className="h-3.5 w-3.5 text-primary" />风控预设</div>
+      <div className="grid grid-cols-3 gap-2">
+        {RISK_PRESETS.map((preset) => (
+          <button
+            key={preset.key}
+            type="button"
+            onClick={() => onApply({
+              lowerPercent: preset.lowerPercent,
+              lowerPrice: '',
+              highProfitTrigger: preset.highProfitTrigger,
+              highDrawdownPercent: preset.highDrawdownPercent,
+              staleTradingDays: preset.staleTradingDays,
+            })}
+            className={cn(
+              'rounded-md border px-2 py-2 text-left transition-colors',
+              active?.key === preset.key
+                ? 'border-primary bg-primary/10 text-foreground'
+                : 'border-border bg-background/60 text-muted-foreground hover:border-primary/50 hover:text-foreground',
+            )}
+          >
+            <span className="block text-xs font-semibold">{preset.label}</span>
+            <span className="mt-0.5 block text-[10px] tabular-nums">{preset.hint}</span>
+            <span className="mt-0.5 block text-[10px] text-muted-foreground">滞涨 {preset.staleTradingDays} 日</span>
+          </button>
+        ))}
+      </div>
+      <p className="text-[10px] text-muted-foreground">预设只填充风控阈值，点击后仍可逐项微调；自定义下限价会覆盖比例下限。</p>
+    </div>
+  );
+}
+
+function LowerRiskFields({ value, onChange }: { value: RiskFields; onChange: (patch: Partial<RiskFields>) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <ThresholdField label="下限比例" suffix="%" value={value.lowerPercent} onChange={(next) => onChange({ lowerPercent: next })} />
+      <ThresholdField label="自定义下限价" suffix="元，可留空" value={value.lowerPrice} onChange={(next) => onChange({ lowerPrice: next })} />
+    </div>
+  );
+}
+
+function AdvancedRiskFields({ value, onChange }: { value: RiskFields; onChange: (patch: Partial<RiskFields>) => void }) {
+  return (
+    <details className="group rounded-md border border-border/70 bg-muted/20">
+      <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-xs text-muted-foreground">
+        <span className="flex items-center gap-2"><ChevronDown className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />高级监控参数</span>
+        <span className="text-[10px]">移动回撤 / 换手 / 放量 / 滞涨</span>
+      </summary>
+      <div className="grid grid-cols-2 gap-3 border-t border-border/70 p-3 sm:grid-cols-3">
+        <ThresholdField label="移动回撤触发" suffix="%" value={value.highProfitTrigger} onChange={(next) => onChange({ highProfitTrigger: next })} />
+        <ThresholdField label="回撤比例" suffix="%" value={value.highDrawdownPercent} onChange={(next) => onChange({ highDrawdownPercent: next })} />
+        <ThresholdField label="高换手阈值" suffix="%" value={value.turnoverLimit} onChange={(next) => onChange({ turnoverLimit: next })} />
+        <ThresholdField label="放量倍数" suffix="倍" value={value.volumeMultiple} onChange={(next) => onChange({ volumeMultiple: next })} />
+        <ThresholdField label="日内回落" suffix="%" value={value.churnDrawdownPercent} onChange={(next) => onChange({ churnDrawdownPercent: next })} />
+        <ThresholdField label="滞涨提醒" suffix="交易日" value={value.staleTradingDays} onChange={(next) => onChange({ staleTradingDays: next })} />
+        <ThresholdField label="滞涨收益上限" suffix="%" value={value.staleProfitPercent} onChange={(next) => onChange({ staleProfitPercent: next })} />
+      </div>
+    </details>
+  );
+}
+
+function HoldingRiskPreview({ form }: { form: EditForm }) {
+  const preview = buildPreview(form);
+  if (!preview) {
+    return <div className="rounded-md border border-dashed border-border px-3 py-2 text-xs text-muted-foreground">填写成本价与持仓股数后，将按真实费用规则实时计算保本价、触发下限与最大净亏。</div>;
+  }
+  return (
+    <div className="grid gap-2 rounded-md border border-primary/25 bg-primary/5 px-3 py-2 text-xs sm:grid-cols-3">
+      <div><span className="text-muted-foreground">保本价</span><span className="ml-1 font-semibold tabular-nums">¥{preview.breakEven.toFixed(3)}</span></div>
+      <div><span className="text-muted-foreground">触发下限</span><span className="ml-1 font-semibold tabular-nums">¥{preview.lowerPrice.toFixed(3)}</span></div>
+      <div className="sm:text-right">
+        <span className="text-muted-foreground">按下限成交预计最大净亏</span>
+        <span className={cn('ml-1 font-semibold tabular-nums', preview.maxLoss >= 0 ? 'text-red-500' : 'text-amber-500')}>¥{preview.maxLoss.toFixed(2)}（{preview.maxLossPercent.toFixed(2)}%，已扣税费）</span>
+      </div>
+    </div>
+  );
+}
+
 export default function HoldingsPage() {
   const [ledger, setLedger] = useState<LedgerData>({ records: [], summary: EMPTY_SUMMARY });
   const [loading, setLoading] = useState(true);
@@ -95,10 +284,12 @@ export default function HoldingsPage() {
   const [quantity, setQuantity] = useState('100');
   const [costMode, setCostMode] = useState<'account' | 'trade'>('account');
   const [buyDate, setBuyDate] = useState('');
-  const [feePreset, setFeePreset] = useState<'low' | 'standard' | 'etf'>('low');
+  const [feePreset, setFeePreset] = useState<FeePreset>('low');
   const [report, setReport] = useState<SupportReport | null>(null);
   const [editing, setEditing] = useState<HoldingRecord | null>(null);
   const [editForm, setEditForm] = useState<EditForm | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createForm, setCreateForm] = useState<CreateForm>(() => defaultCreateForm());
 
   const loadLedger = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -146,7 +337,14 @@ export default function HoldingsPage() {
     }
   };
 
-  const addFromReport = async () => {
+  const openCreate = (prefill?: Partial<CreateForm>) => {
+    setCreateForm({ ...defaultCreateForm(code.trim()), ...prefill });
+    setCreating(true);
+    setError('');
+    setNotice('');
+  };
+
+  const openCreateFromReport = () => {
     if (!report || !report.cost) {
       setError('请先输入我的持仓成本价并完成测算');
       return;
@@ -156,21 +354,56 @@ export default function HoldingsPage() {
       setError('持仓股数必须大于 0');
       return;
     }
-    setBusy('add');
+    openCreate({
+      code: report.fullCode,
+      costPrice: String(report.cost.costPrice),
+      quantity: String(Math.floor(quantityValue)),
+      buyDate,
+      costMode,
+      feePreset,
+      lowerPrice: report.referenceFloor ? String(report.referenceFloor) : '',
+    });
+  };
+
+  const createHolding = async () => {
+    if (!createForm.code.trim()) {
+      setError('请输入股票代码');
+      return;
+    }
+    if (!(Number(createForm.costPrice) > 0) || !(Math.floor(Number(createForm.quantity)) > 0)) {
+      setError('成本价与持仓股数必须大于 0');
+      return;
+    }
+    setBusy('create');
     setError('');
+    setNotice('');
     try {
       const response = await fetch('/api/holdings', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          action: 'add', code: report.fullCode, costPrice: report.cost.costPrice,
-          quantity: quantityValue, buyDate: buyDate || undefined, costMode, feePreset,
-          lowerPrice: report.referenceFloor, lowerPercent: -4.5,
+          action: 'add',
+          code: createForm.code.trim(),
+          costPrice: Number(createForm.costPrice),
+          quantity: Math.floor(Number(createForm.quantity)),
+          buyDate: createForm.buyDate || undefined,
+          costMode: createForm.costMode,
+          feePreset: createForm.feePreset,
+          lowerPercent: numberOrUndefined(createForm.lowerPercent),
+          lowerPrice: createForm.lowerPrice.trim() ? Number(createForm.lowerPrice) : null,
+          highProfitTrigger: numberOrUndefined(createForm.highProfitTrigger),
+          highDrawdownPercent: numberOrUndefined(createForm.highDrawdownPercent),
+          turnoverLimit: numberOrUndefined(createForm.turnoverLimit),
+          volumeMultiple: numberOrUndefined(createForm.volumeMultiple),
+          churnDrawdownPercent: numberOrUndefined(createForm.churnDrawdownPercent),
+          staleTradingDays: numberOrUndefined(createForm.staleTradingDays),
+          staleProfitPercent: numberOrUndefined(createForm.staleProfitPercent),
         }),
       });
       const json = await response.json() as { success: boolean; data?: LedgerData; error?: string };
       if (!response.ok || !json.success || !json.data) throw new Error(json.error || '加入持仓台账失败');
       setLedger({ records: json.data.records, summary: json.data.summary });
-      setNotice(`${report.name} 已加入持仓台账${report.referenceFloor ? `，参考下限 ¥${report.referenceFloor.toFixed(3)}` : ''}`);
+      setCreating(false);
+      setNotice(`${createForm.code.trim()} 已加入持仓台账，并已按真实行情完成首次诊断`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '加入持仓台账失败');
     } finally {
@@ -220,15 +453,15 @@ export default function HoldingsPage() {
           buyDate: editForm.buyDate,
           costMode: editForm.costMode,
           feePreset: editForm.feePreset,
-          lowerPercent: Number(editForm.lowerPercent),
-          lowerPrice: editForm.lowerPrice ? Number(editForm.lowerPrice) : null,
-          highProfitTrigger: Number(editForm.highProfitTrigger),
-          highDrawdownPercent: Number(editForm.highDrawdownPercent),
-          turnoverLimit: Number(editForm.turnoverLimit),
-          volumeMultiple: Number(editForm.volumeMultiple),
-          churnDrawdownPercent: Number(editForm.churnDrawdownPercent),
-          staleTradingDays: Number(editForm.staleTradingDays),
-          staleProfitPercent: Number(editForm.staleProfitPercent),
+          lowerPercent: numberOrUndefined(editForm.lowerPercent),
+          lowerPrice: editForm.lowerPrice.trim() ? Number(editForm.lowerPrice) : null,
+          highProfitTrigger: numberOrUndefined(editForm.highProfitTrigger),
+          highDrawdownPercent: numberOrUndefined(editForm.highDrawdownPercent),
+          turnoverLimit: numberOrUndefined(editForm.turnoverLimit),
+          volumeMultiple: numberOrUndefined(editForm.volumeMultiple),
+          churnDrawdownPercent: numberOrUndefined(editForm.churnDrawdownPercent),
+          staleTradingDays: numberOrUndefined(editForm.staleTradingDays),
+          staleProfitPercent: numberOrUndefined(editForm.staleProfitPercent),
         }),
       });
       const json = await response.json() as { success: boolean; data?: LedgerData; error?: string };
@@ -290,6 +523,7 @@ export default function HoldingsPage() {
           <p className="mt-1 text-xs text-muted-foreground">技术锚点、双模式保本价、三色状态与公告关键词同源核对；服务端文件持久化，局域网多端共享。</p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => openCreate()} disabled={Boolean(busy)}><Plus className="h-4 w-4" />新建持仓</Button>
           <Button variant="outline" size="sm" onClick={() => void loadLedger()} disabled={loading}><RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />刷新台账</Button>
           <Button variant="outline" size="sm" onClick={() => void runAction('scan')} disabled={Boolean(busy)}>{busy === 'scan' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Activity className="h-4 w-4" />}立即诊断</Button>
           <Button size="sm" onClick={() => void runAction('risk')} disabled={Boolean(busy) || !ledger.records.length}>{busy === 'risk' ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldAlert className="h-4 w-4" />}全台账公告检测</Button>
@@ -322,7 +556,7 @@ export default function HoldingsPage() {
           {report && <div className="space-y-3 rounded-lg border border-border/70 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{report.name}</span><span className="font-mono text-xs text-muted-foreground">{report.fullCode}</span><Badge variant="outline" className="tabular-nums">现价 ¥{report.refPrice.toFixed(3)}</Badge><Badge variant="outline" className={report.changePercent >= 0 ? 'text-red-500' : 'text-green-500'}>{percent(report.changePercent)}</Badge><Badge variant="outline">VWAP ¥{report.vwap.toFixed(3)}</Badge></div>
-              <Button size="sm" onClick={() => void addFromReport()} disabled={!report.cost || Boolean(busy)}>{busy === 'add' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}按此成本与参考下限加入台账</Button>
+              <Button size="sm" onClick={openCreateFromReport} disabled={!report.cost || Boolean(busy)}><Plus className="h-4 w-4" />配置风控并加入台账</Button>
             </div>
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4 xl:grid-cols-7">
               {[['MA5', report.ma5], ['MA10', report.ma10], ['MA20', report.ma20], ['昨日最低', report.yesterdayLow], ['昨日开盘', report.yesterdayOpen], ['10日箱体低', report.boxLow10], ['前日换手', report.previousTurnoverRate ?? 0]].map(([label, value]) => <div key={String(label)} className="rounded-md bg-muted/40 p-2"><div className="text-[10px] text-muted-foreground">{label}</div><div className="font-mono text-sm tabular-nums">{label === '前日换手' ? (report.previousTurnoverRate === null ? '--' : `${Number(value).toFixed(2)}%`) : `¥${Number(value).toFixed(3)}`}</div></div>)}
@@ -351,7 +585,7 @@ export default function HoldingsPage() {
             <Button variant="outline" size="sm" onClick={downloadSnapshot} disabled={!ledger.records.length}><Download className="h-3.5 w-3.5" />导出 CSV</Button>
           </div>
         </div>
-        {loading && !ledger.records.length ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在读取服务端台账</div> : ledger.records.length === 0 ? <Card><CardContent className="py-12 text-center text-sm text-muted-foreground">台账为空。先在上方测算技术锚点，再按成本与参考下限加入。</CardContent></Card> : <div className="grid gap-3 xl:grid-cols-2">
+        {loading && !ledger.records.length ? <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在读取服务端台账</div> : ledger.records.length === 0 ? <Card><CardContent className="flex flex-col items-center gap-3 py-12 text-center text-sm text-muted-foreground"><span>台账为空。可直接新建持仓，或先在上方测算技术锚点再配置风控参数。</span><Button size="sm" onClick={() => openCreate()}><Plus className="h-4 w-4" />新建持仓</Button></CardContent></Card> : <div className="grid gap-3 xl:grid-cols-2">
           {ledger.records.map((record) => {
             const status = record.lastStatus || 'green';
             const meta = STATUS_META[status];
@@ -360,7 +594,7 @@ export default function HoldingsPage() {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex items-start gap-2">
                     <span className={cn('mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full', record.lastStatus ? meta.dot : 'bg-muted-foreground/40')} />
-                    <div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{record.name}</span><span className="font-mono text-[11px] text-muted-foreground">{record.fullCode}</span><Badge variant="outline" className={cn('text-[10px]', record.lastStatus ? meta.text : '')}>{record.lastStatus ? meta.label : '待诊断'}</Badge>{record.lastT1Available === false && <Badge variant="outline" className="text-[10px] text-amber-500">T+1 未可用</Badge>}</div><div className="mt-1 text-[11px] text-muted-foreground">{record.costMode === 'account' ? '账户综合成本（仅卖出端扣费）' : '原始成交价（买卖双边扣费）'}·{record.feePreset === 'low' ? '股票万0.854' : record.feePreset === 'etf' ? 'ETF万0.6' : '常规万2.5'}·持有 {record.lastHoldingDays ?? 0} 个交易日</div></div>
+                    <div><div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{record.name}</span><span className="font-mono text-[11px] text-muted-foreground">{record.fullCode}</span><Badge variant="outline" className={cn('text-[10px]', record.lastStatus ? meta.text : '')}>{record.lastStatus ? meta.label : '待诊断'}</Badge>{record.lastT1Available === false && <Badge variant="outline" className="text-[10px] text-amber-500" title="T+1 未可用，仅代表今日不可卖，风险状态仍按真实价格与均线计算">今日不可卖</Badge>}</div><div className="mt-1 text-[11px] text-muted-foreground">{record.costMode === 'account' ? '账户综合成本（仅卖出端扣费）' : '原始成交价（买卖双边扣费）'}·{record.feePreset === 'low' ? '股票万0.854' : record.feePreset === 'etf' ? 'ETF万0.6' : '常规万2.5'}·持有 {record.lastHoldingDays ?? 0} 个交易日</div></div>
                   </div>
                   <div className="flex items-center gap-1"><Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => openEdit(record)} title="校准成本与股数"><Pencil className="h-3.5 w-3.5" /></Button><Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground hover:text-red-500" onClick={() => void removeRecord(record)} disabled={Boolean(busy)} title="归档删除">{busy === `delete:${record.id}` ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}</Button></div>
                 </div>
@@ -393,26 +627,43 @@ export default function HoldingsPage() {
       </div>
     </div>
 
+    <Dialog open={creating} onOpenChange={(open) => { if (!open && busy !== 'create') setCreating(false); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader><DialogTitle className="flex items-center gap-2"><Plus className="h-4 w-4 text-primary" />新建持仓与风控参数</DialogTitle></DialogHeader>
+        <div className="space-y-4">
+          <RiskPresetButtons value={createForm} onApply={(patch) => setCreateForm((previous) => ({ ...previous, ...patch }))} />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            <label className="space-y-1 text-xs"><span className="text-muted-foreground">股票代码</span><Input value={createForm.code} onChange={(event) => setCreateForm({ ...createForm, code: event.target.value })} placeholder="如 SH600519" className="h-8 font-mono" /><span className="block text-[10px] text-muted-foreground">{report && report.fullCode.toUpperCase() === createForm.code.trim().toUpperCase() ? `名称：${report.name}` : '名称由服务端按真实行情识别'}</span></label>
+            <ThresholdField label="我的成本价" value={createForm.costPrice} onChange={(value) => setCreateForm({ ...createForm, costPrice: value })} />
+            <ThresholdField label="持仓股数" value={createForm.quantity} onChange={(value) => setCreateForm({ ...createForm, quantity: value })} />
+            <label className="space-y-1 text-xs"><span className="text-muted-foreground">成本模式</span><select className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs" value={createForm.costMode} onChange={(event) => setCreateForm({ ...createForm, costMode: event.target.value === 'trade' ? 'trade' : 'account' })}><option value="account">账户综合成本</option><option value="trade">原始成交价</option></select></label>
+            <label className="space-y-1 text-xs"><span className="text-muted-foreground">费率预设</span><select className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs" value={createForm.feePreset} onChange={(event) => setCreateForm({ ...createForm, feePreset: event.target.value === 'standard' || event.target.value === 'etf' ? event.target.value : 'low' })}><option value="low">股票万0.854</option><option value="etf">ETF万0.6</option><option value="standard">常规万2.5</option></select></label>
+            <label className="space-y-1 text-xs"><span className="text-muted-foreground">建仓日期（可选）</span><Input type="date" value={createForm.buyDate} onChange={(event) => setCreateForm({ ...createForm, buyDate: event.target.value })} className="h-8" /></label>
+          </div>
+          <LowerRiskFields value={createForm} onChange={(patch) => setCreateForm((previous) => ({ ...previous, ...patch }))} />
+          <AdvancedRiskFields value={createForm} onChange={(patch) => setCreateForm((previous) => ({ ...previous, ...patch }))} />
+          <HoldingRiskPreview form={createForm} />
+          <div className="rounded-md bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">账户综合成本默认买入费用已体现在成本价，仅计算卖出佣金、印花税与过户费；原始成交价模式会同时计算买卖双边费用。保存后会立即按真实行情与日 K 完成首次诊断。</div>
+          <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => setCreating(false)} disabled={busy === 'create'}>取消</Button><Button onClick={() => void createHolding()} disabled={busy === 'create'}>{busy === 'create' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}确认加入台账</Button></div>
+        </div>
+      </DialogContent>
+    </Dialog>
+
     <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open) { setEditing(null); setEditForm(null); } }}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader><DialogTitle>校准成本与阈值{editing ? `·${editing.name}` : ''}</DialogTitle></DialogHeader>
         {editForm && <div className="space-y-4">
+          <RiskPresetButtons value={editForm} onApply={(patch) => setEditForm((previous) => previous ? { ...previous, ...patch } : previous)} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
             <ThresholdField label="我的成本价" value={editForm.costPrice} onChange={(value) => setEditForm({ ...editForm, costPrice: value })} />
             <ThresholdField label="持仓股数" value={editForm.quantity} onChange={(value) => setEditForm({ ...editForm, quantity: value })} />
             <label className="space-y-1 text-xs"><span className="text-muted-foreground">建仓日期</span><Input type="date" value={editForm.buyDate} onChange={(event) => setEditForm({ ...editForm, buyDate: event.target.value })} className="h-8" /></label>
             <label className="space-y-1 text-xs"><span className="text-muted-foreground">成本模式</span><select className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs" value={editForm.costMode} onChange={(event) => setEditForm({ ...editForm, costMode: event.target.value === 'trade' ? 'trade' : 'account' })}><option value="account">账户综合成本</option><option value="trade">原始成交价</option></select></label>
             <label className="space-y-1 text-xs"><span className="text-muted-foreground">费率预设</span><select className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs" value={editForm.feePreset} onChange={(event) => setEditForm({ ...editForm, feePreset: event.target.value === 'standard' || event.target.value === 'etf' ? event.target.value : 'low' })}><option value="low">股票万0.854</option><option value="etf">ETF万0.6</option><option value="standard">常规万2.5</option></select></label>
-            <ThresholdField label="下限百分比" value={editForm.lowerPercent} onChange={(value) => setEditForm({ ...editForm, lowerPercent: value })} suffix="%" />
-            <ThresholdField label="自定义下限价" value={editForm.lowerPrice} onChange={(value) => setEditForm({ ...editForm, lowerPrice: value })} suffix="留空自动" />
-            <ThresholdField label="最大浮盈触发" value={editForm.highProfitTrigger} onChange={(value) => setEditForm({ ...editForm, highProfitTrigger: value })} suffix="%" />
-            <ThresholdField label="高点回撤" value={editForm.highDrawdownPercent} onChange={(value) => setEditForm({ ...editForm, highDrawdownPercent: value })} suffix="%" />
-            <ThresholdField label="高换手阈值" value={editForm.turnoverLimit} onChange={(value) => setEditForm({ ...editForm, turnoverLimit: value })} suffix="%" />
-            <ThresholdField label="分钟放量倍数" value={editForm.volumeMultiple} onChange={(value) => setEditForm({ ...editForm, volumeMultiple: value })} suffix="倍" />
-            <ThresholdField label="日内回落" value={editForm.churnDrawdownPercent} onChange={(value) => setEditForm({ ...editForm, churnDrawdownPercent: value })} suffix="%" />
-            <ThresholdField label="滞涨天数" value={editForm.staleTradingDays} onChange={(value) => setEditForm({ ...editForm, staleTradingDays: value })} suffix="交易日" />
-            <ThresholdField label="滞涨收益上限" value={editForm.staleProfitPercent} onChange={(value) => setEditForm({ ...editForm, staleProfitPercent: value })} suffix="%" />
           </div>
+          <LowerRiskFields value={editForm} onChange={(patch) => setEditForm((previous) => previous ? { ...previous, ...patch } : previous)} />
+          <AdvancedRiskFields value={editForm} onChange={(patch) => setEditForm((previous) => previous ? { ...previous, ...patch } : previous)} />
+          <HoldingRiskPreview form={editForm} />
           <div className="rounded-md bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">账户综合成本默认买入费用已体现在成本价，仅计算卖出佣金、印花税与过户费；原始成交价模式会同时计算买卖双边费用。</div>
           <div className="flex justify-end gap-2"><Button variant="outline" onClick={() => { setEditing(null); setEditForm(null); }}>取消</Button><Button onClick={() => void saveEdit()} disabled={busy === `edit:${editing?.id}`}>{busy === `edit:${editing?.id}` ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}保存校准</Button></div>
         </div>}
